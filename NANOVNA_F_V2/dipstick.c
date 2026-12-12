@@ -241,6 +241,7 @@ static void chThdSleepMilliseconds(int ms) {
 #endif
 static uint32_t sweep_nsamp = NSAMP_SWEEP;
 static void input_poll(void);
+static bool safe_start;                     // left key held at power-on (see main)
 
 static freq_t getFrequency(int i) {
   int n = sweep_points > 1 ? sweep_points - 1 : 1;
@@ -583,6 +584,7 @@ void dt_ui_enter(void);
 static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector * 512u, buf, 512); }
 
 //------------------------------------------------------------------------------
+#define SCB_ICSR     REG(0xE000ED04)
 #define SCB_VTOR     REG(0xE000ED08)
 #define SYST_CSR     REG(0xE000E010)
 #define NVIC_ICER(n) REG(0xE000E180 + 4 * (n))
@@ -597,11 +599,17 @@ static void stop(const char *a, const char *b) {
   for (;;) delay_ms(100);
 }
 
-#ifdef DT_FV2_REVC
+#if defined(DT_FV2_REVC) || !defined(DT_FV3)
 // The processor hit a fault (startup.c comes here on a fresh stack): show where, to be photographed
+#ifdef DT_FV2_REVC
 __attribute__((noreturn)) void fault_show(const uint32_t *frame) {
+  uint32_t pc = 0; int valid = (uint32_t)frame >= 0x20000000u && (uint32_t)frame <= 0x2000FFE0u;
+  if (valid) pc = frame[6];
+#else   // Rev.D: startup.c has already read the address from the old stack
+__attribute__((noreturn)) void fault_show_pc(uint32_t pc, int valid) {
+#endif
   char b[32] = "at ", *p = b + 3;
-  if ((uint32_t)frame >= 0x20000000u && (uint32_t)frame <= 0x2000FFE0u) p = fmt_hex(p, frame[6], 8);
+  if (valid) p = fmt_hex(p, pc, 8);
   memcpy(p, "  cause ", 8);
   fmt_hex(p + 8, REG(0xE000ED28), 8);
   stop("DipStick crashed", b);
@@ -613,9 +621,15 @@ int main(void) {
   __asm volatile ("cpsid i");
   for (int n = 0; n < 3; n++) { NVIC_ICER(n) = 0xFFFFFFFF; NVIC_ICPR(n) = 0xFFFFFFFF; }
   SYST_CSR = 0;
+  SCB_ICSR = (1u << 25) | (1u << 27);       // nothing left pending from the bootloader (SysTick, PendSV)
   SCB_VTOR = 0x08010000;
+  __asm volatile ("dsb\n isb");
   int xtal = hw_clock_init();
   hw_gpio_init();
+#if defined(DT_FV2) && !defined(DT_FV2_REVC) && !defined(DT_FV3) && !defined(DT_F1)
+  delay_ms(2);                              // the key's pull-down has settled
+  safe_start = (buttons() & BTN_LEFT) != 0;
+#endif
   lcd_init();
   dt_fv2_set_lcd(lcd_id);
   time_init();
@@ -655,6 +669,17 @@ int main(void) {
 #endif
 
   config_load();
+  if (safe_start) {
+    // Left key held at power-on: start in the plainest state, whatever is saved. Nothing is written
+    // to flash here; a setting changed afterwards is saved as usual.
+    config._brightness = 100;
+    DT_CFG_FLAGS_RAW &= (uint8_t)~0x01;     // DT_FLAG_ROT_ALT: screen the usual way up
+    text(LCD_W / 2, 440, &dt_font_body, C_ACCENT, C_BG, 1, "Safe start");
+    text(LCD_W / 2, 466, &dt_font_body, C_TEXT, C_BG, 1, "Full brightness, screen upright, USB off.");
+    text(LCD_W / 2, 492, &dt_font_body, C_MUTED, C_BG, 1, "Let go of the key.");
+    for (int n = 0; n < 1000 && (buttons() & BTN_LEFT); n++) delay_ms(10);
+    delay_ms(1500);
+  }
   if (load_properties(0)) {                 // like NanoVNA-D: start on the first saved calibration, if there is one
     set_sweep_points(101);
     frequency0 = 13825000; frequency1 = 14525000;
@@ -666,7 +691,10 @@ int main(void) {
 #endif
   dt_ui_start();
   redraw_request = REDRAW_ALL;
+  last_button = (uint16_t)get_buttons();    // a key still held from power-on is not a press
+  last_button_down_ticks = now_ms();
   for (;;) {
+    wdt_feed();
     bool completed = sweep(true);
     input_poll();
     dt_ui_input();

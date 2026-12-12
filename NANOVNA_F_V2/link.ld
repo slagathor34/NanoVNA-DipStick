@@ -16,3 +16,4 @@ SECTIONS {
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   .bss  : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
 }
+ASSERT(_estack - _ebss >= 8K, "less than 8 KB left for the stack")

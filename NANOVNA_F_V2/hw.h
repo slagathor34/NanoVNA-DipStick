@@ -46,6 +46,7 @@ int  hw_clock_init(void);        /* 1 = running from the crystal, 0 = internal o
 void hw_gpio_init(void);
 void pin_mode(uint32_t port, int pin, uint32_t mode);
 void delay_ms(uint32_t ms);
+void wdt_feed(void);             /* in case the bootloader started the watchdog */
 void udelay(uint32_t us);
 void lcd_init(void);
 extern uint8_t lcd_id[3];      /* the screen's ID bytes (the bootloader shows them as "LCD:") */

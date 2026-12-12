@@ -60,6 +60,8 @@ void delay_ms(uint32_t ms) {
   }
 }
 
+void wdt_feed(void) { IWDG_KR = 0xAAAA; }
+
 void udelay(uint32_t us) {
   uint32_t ticks = us * (cpu_hz / 1000000u), rvr = SYST_RVR + 1, last = SYST_CVR, el = 0;
   while (el < ticks) {
