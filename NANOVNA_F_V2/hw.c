@@ -196,14 +196,17 @@ void hw_gpio_init(void) {
 #define TMR1_CCR3  REG(0x40012C3C)
 #define TMR1_BDTR  REG(0x40012C44)
 #define BL_PERIOD  (168000000u / 20000u)              /* timer 1 counts at the core clock on the crystal */
+static uint8_t bl_pwm;   /* 1 only while this firmware itself has set the timer up: timer state left
+                            by the bootloader must never be taken for ours */
 void backlight_set(int percent) {
   if (percent >= 100 || cpu_hz != 168000000u) {       /* full on: no timer involved */
     PIN_HI(GPIOA, 10); pin_mode(GPIOA, 10, PM_OUT50);
     if (RCC_APB2ENR & (1u << 11)) { TMR1_BDTR = 0; TMR1_CCER = 0; TMR1_CR1 = 0; }
+    bl_pwm = 0;
     return;
   }
   if (percent < 5) percent = 5;                       /* never dark */
-  if ((RCC_APB2ENR & (1u << 11)) && (TMR1_CR1 & 1u) && (TMR1_BDTR & (1u << 15))) {
+  if (bl_pwm) {
     TMR1_CCR3 = BL_PERIOD * (uint32_t)percent / 100u; /* already dimming: only the level changes */
     return;
   }
@@ -221,7 +224,8 @@ void backlight_set(int percent) {
   TMR1_BDTR = 1u << 15;                               /* main output enable: without it the pin stays low */
   TMR1_EGR = 1;                                       /* load the buffered values */
   TMR1_CR1 = (1u << 7) | 1u;
-  pin_mode(GPIOA, 10, PM_AF50);
+  pin_mode(GPIOA, 10, PM_AF2);                        /* slow edges: 20 kHz needs no more, and less to radiate */
+  bl_pwm = 1;
 }
 #endif
 

@@ -33,6 +33,7 @@
 #define PM_OUT50  0x3
 #define PM_OD50   0x7
 #define PM_AF50   0xB
+#define PM_AF2    0xA
 
 #define LCD_W 480
 #define LCD_H 800

@@ -144,6 +144,10 @@ typedef struct {
   uint32_t checksum;
 } properties_t;
 _Static_assert(sizeof(properties_t) <= 0x2000, "a calibration fits its four sectors");
+#ifdef DT_FV2_REVD
+/* The released V0.17 reads the same flash: these two layouts must not change size. */
+_Static_assert(sizeof(properties_t) == 8072, "properties_t as in V0.17");
+#endif
 
 typedef struct {
   uint32_t magic;
@@ -153,6 +157,9 @@ typedef struct {
   int32_t touch[5];                                 // axes swapped, then x and y: reading at the first target, change to the next
   uint32_t checksum;
 } config_t;
+#ifdef DT_FV2_REVD
+_Static_assert(sizeof(config_t) == 36, "config_t as in V0.17");
+#endif
 
 static properties_t current_props;
 static config_t config = {FV2_MAGIC, {0}, 100, 0, 0, 0, {0}, 0};
@@ -223,7 +230,7 @@ static systime_t chVTGetSystemTimeX(void) { return now_ms(); }
 static void chThdSleepMilliseconds(int ms) {
   uint32_t t = now_ms();
   // the turn count is a backstop (about twice as long), so a stopped timer could never hang the unit
-  for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) spin(200);
+  for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) { spin(200); wdt_feed(); }
 }
 
 //------------------------------------------------------------------------------
@@ -596,6 +603,9 @@ static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector 
 #define NVIC_ICPR(n) REG(0xE000E280 + 4 * (n))
 
 static void stop(const char *a, const char *b) {
+#ifdef DT_FV2_REVD
+  backlight_set(100);   /* the message must be readable whatever the dimming was doing */
+#endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
   text(LCD_W / 2, 320, &dt_font_big, C_BAD, C_BG, 1, a);
   text(LCD_W / 2, 370, &dt_font_body, C_TEXT, C_BG, 1, b);

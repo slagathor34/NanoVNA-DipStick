@@ -35,7 +35,7 @@ __attribute__((naked)) void Default_Handler(void) {
 /* Rev.D: the faulting address is read from the old stack before the stack is moved, because the
    screen code's own stack use could otherwise overwrite it when the fault came early. */
 __attribute__((naked)) void Default_Handler(void) {
-  __asm volatile ("mrs r0, msp\n ldr r3, =_estack\n movs r1, #0\n"
+  __asm volatile ("cpsid i\n mrs r0, msp\n ldr r3, =_estack\n movs r1, #0\n"
                   " ldr r2, =0x20000000\n cmp r0, r2\n bcc 1f\n"
                   " sub r2, r3, #32\n cmp r0, r2\n bhi 1f\n"
                   " ldr r0, [r0, #24]\n movs r1, #1\n"
