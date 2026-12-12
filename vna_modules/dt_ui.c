@@ -78,7 +78,12 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
 #define DT_VERSION "DT-1.16"      // shown on the About screen (H4 and V2 builds)
-#define DT_FV2_VERSION "V0.17-L2" // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
+#ifdef DT_LAND
+#define DT_LAND_TAG "H"                // the landscape ("horizontal") build of the same version
+#else
+#define DT_LAND_TAG ""
+#endif
+#define DT_FV2_VERSION "V0.17-L2" DT_LAND_TAG // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -487,6 +492,9 @@ static const char *dt_help_text(uint8_t view) {
 }
 
 static void dt_build_model(void) {
+#ifdef DT_LAND
+  dt_land_call = dt_owner[0] ? dt_owner : NULL;   // the badge at the top left of every screen
+#endif
   memset(&M, 0, sizeof M);
   M.theme = DT_THEME_IDX;
   M.battery = dt_battery_pct();
@@ -681,7 +689,9 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_LIST; M.title = "SETTINGS";
     M.items[S_THEME].label = "Theme";               M.items[S_THEME].value = dt_themes[M.theme].name;
     M.items[S_BRIGHT].label = "Brightness";         M.items[S_BRIGHT].value = bright;
-#if defined(DT_FV2_REVD)
+#if defined(DT_LAND)
+    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports right" : "Ports left";
+#elif defined(DT_FV2_REVD)
     M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports at bottom" : "Ports on top";
 #elif defined(DT_V2)
     // The SAA-2N's panel sits the other way round from the H4's: its upright
@@ -2007,6 +2017,9 @@ static void dt_key(int k) {
 //------------------------------------------------------------------------------
 // Landscape touch coordinates (from the touch calibration) to portrait screen coordinates
 static void dt_touch_to_portrait(int lx, int ly, int *x, int *y) {
+#ifdef DT_LAND
+  *x = lx; *y = ly; return;    // the landscape host answers in layout coordinates, turned and all
+#endif
   if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) { *x = ly; *y = DT_H - 1 - lx; }   // the layout's own height: 480, or 532 on the F V2
   else                                { *x = LCD_HEIGHT - 1 - ly; *y = lx; }
 }
@@ -2029,28 +2042,26 @@ static void dt_touch(int lx, int ly) {
   }
   int row_h = U.view == V_MENU || U.view == V_ADV ? DT_MENU_ROW_H : DT_LIST_ROW_H;
   if (dt_list_len() && y >= DT_STATUS_H) {
-    // A long list is drawn with tighter rows (build_list): use the same height
-    // here, or taps further down the list land on the row above
-    if (dt_list_len() * row_h > DT_KEYS_Y - DT_STATUS_H) row_h = (DT_KEYS_Y - DT_STATUS_H) / dt_list_len();
-    int i = (y - DT_STATUS_H) / row_h;
-    if (i < dt_list_len()) { U.sel = i; dt_select(); }
+    // The row as build_list drew it: a long list has tighter rows, and the landscape one two columns
+    int i = dt_list_hit(dt_list_len(), row_h, x, y);
+    if (i >= 0) { U.sel = i; dt_select(); }
     return;
   }
   if (U.view == V_ABOUT) {                       // easter egg: 5 taps on the screen
     if (U.about_taps < 5 && ++U.about_taps == 5) U.dirty = true;
     return;
   }
-  if (U.view == V_CHECK && y < DT_STATUS_H + 100) dt_go(V_MENU, M_CHECK);   // tap the SWR to open the menu
-  if (U.view == V_CHECK && y >= DT_CHECK_TARGET_Y && y < DT_CHECK_TARGET_Y + DT_CHECK_ROW_H) {   // tap TARGET: type it
+  if (U.view == V_CHECK && DT_IN_LEFT(x) && y < DT_STATUS_H + DT_HERO_H) dt_go(V_MENU, M_CHECK);   // tap the SWR to open the menu
+  if (U.view == V_CHECK && DT_IN_LEFT(x) && y >= DT_CHECK_TARGET_Y && y < DT_CHECK_TARGET_Y + DT_CHECK_ROW_H) {   // tap TARGET: type it
     dt_kp_open_target();
     return;                                        // this tap is not also a key on the keypad
   }
-  if (U.view == V_CHECK && y >= DT_CHECK_MODE_Y && y < DT_CHECK_MODE_Y + DT_CHECK_MODE_H) {   // tap MODE: next band-plan segment
+  if (U.view == V_CHECK && DT_IN_LEFT(x) && y >= DT_CHECK_MODE_Y && y < DT_CHECK_MODE_Y + DT_CHECK_MODE_H) {   // tap MODE: next band-plan segment
     dt_mode_cycle(1);
     U.dirty = true;
   }
-  if (U.view == V_TUNE && y < DT_STATUS_H + 100) dt_go(V_MENU, M_TUNE);
-  if (U.view == V_TUNE && y >= DT_STATUS_H + 100 && y < DT_STATUS_H + 100 + DT_CHECK_ROW_H) dt_kp_open();   // tap FREQUENCY
+  if (U.view == V_TUNE && DT_IN_LEFT(x) && y < DT_STATUS_H + DT_HERO_H) dt_go(V_MENU, M_TUNE);
+  if (U.view == V_TUNE && DT_IN_LEFT(x) && y >= DT_STATUS_H + DT_HERO_H && y < DT_STATUS_H + DT_HERO_H + DT_CHECK_ROW_H) dt_kp_open();   // tap FREQUENCY
   if (U.view == V_CABLE && !U.cab_busy) {
     if (U.vf_edit) {
       int vk = dt_vf_key_at(x, y);
@@ -2064,7 +2075,7 @@ static void dt_touch(int lx, int ly) {
       else if (hit < -1) dt_coax_close();            // tap the length card, or beside the box
       return;
     }
-    if (y >= DT_CABLE_COAX_Y && y < DT_CABLE_COAX_Y + DT_CHECK_ROW_H) { dt_coax_open(); return; }
+    if (DT_IN_LEFT(x) && y >= DT_CABLE_COAX_Y && y < DT_CABLE_COAX_Y + DT_CHECK_ROW_H) { dt_coax_open(); return; }
   }
   if (U.view == V_KEYPAD) { char c = dt_kp_key_at(x, y); if (c) dt_kp_press(c); }
   if (U.view == V_CHART) {                         // tap the chart: marker there

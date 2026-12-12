@@ -14,8 +14,16 @@
 #include <stdbool.h>
 #include "dt_fonts.h"
 
+// DT_LAND: the NanoVNA-F V2 held on its side. Its own layout, 533 x 320, drawn 799 x 480
+// (dt_screens_land.c); everything else here is the same.
+#ifdef DT_LAND
+#define DT_W 533
+#define DT_H 320
+#else
 #define DT_W 320
-#ifdef DT_FV2
+#endif
+#if defined(DT_LAND)
+#elif defined(DT_FV2)
 #define DT_H 532                              // the F V2's 800 lines at one and a half: all but two of them used
 #else
 #define DT_H 480

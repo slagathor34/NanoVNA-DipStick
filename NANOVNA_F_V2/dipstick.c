@@ -35,7 +35,18 @@ typedef uint32_t systime_t;
 #define TRACES_MAX 4
 #define LCD_WIDTH 480                       // the layout grid on its side: touch_position() answers in this
 #define LCD_HEIGHT 320
+#ifdef DT_LAND
+#define SPI_BUFFER_SIZE (800 * 12)          // drawing band: 12 rows of real pixels, the picture being 799 wide
+#else
 #define SPI_BUFFER_SIZE (480 * 16)          // drawing band: 16 rows of real pixels
+#endif
+// The start-up, crash and touch calibration screens are written for the upright panel, text from
+// line 300 down. On its side the panel is 480 lines tall: the same text, SCR_DY lines higher.
+#ifdef DT_LAND
+#define SCR_DY 180
+#else
+#define SCR_DY 0
+#endif
 #define FREQUENCY_MIN 50000U
 #ifdef DT_F1
 #define FREQUENCY_MAX 1300000000U   // original NanoVNA-F: Si5351 harmonics
@@ -466,11 +477,20 @@ static int adc_vbat_read(void) {
 // The layout is 480 x 798 real pixels on a 480 x 800 panel: centred, the edge colours carried into the one-line margins
 #define UI_Y0 ((LCD_H - DT_DH) / 2)
 static uint16_t unswap(uint16_t v) { return (uint16_t)((v >> 8) | (v << 8)); }
+#ifdef DT_LAND
+// On its side the layout is 799 x 480 on 800 x 480: the one spare column, on the right, takes the
+// colour of the last pixel of each band's top row (UI_Y0 is 0 here)
+static void lcd_bulk(int x, int y, int w, int h) {
+  lcd_blit_swapped(x, y, w, h, spi_buffer);
+  fill(DT_DW, y, LCD_W - DT_DW, h, unswap(spi_buffer[w - 1]));
+}
+#else
 static void lcd_bulk(int x, int y, int w, int h) {
   if (y == 0) fill(0, 0, LCD_W, UI_Y0, unswap(spi_buffer[w - 1]));      // top right: the status bar's own colour
   lcd_blit_swapped(x, UI_Y0 + y, w, h, spi_buffer);
   if (y + h >= DT_DH) fill(0, UI_Y0 + DT_DH, LCD_W, LCD_H - UI_Y0 - DT_DH, unswap(spi_buffer[w * h - 1]));
 }
+#endif
 
 //------------------------------------------------------------------------------
 // Keys. Left, middle and right become the jog's up, push and down.
@@ -534,6 +554,16 @@ static int touch_check(void) {
   if (!now && touch_down) { touch_down = 0; return EVT_TOUCH_RELEASED; }
   return now ? EVT_TOUCH_DOWN : EVT_TOUCH_NONE;
 }
+#ifdef DT_LAND
+// The landscape layout: the spot on the glass as a layout position, the picture's turn included
+static void touch_position(int *x, int *y) {
+  int lx, ly;
+  lcd_to_logical(touch_px, touch_py, &lx, &ly);
+  lx = lx * 2 / DT_SCALE2; ly = ly * 2 / DT_SCALE2;
+  *x = lx < 0 ? 0 : lx > DT_W - 1 ? DT_W - 1 : lx;
+  *y = ly < 0 ? 0 : ly > DT_H - 1 ? DT_H - 1 : ly;
+}
+#else
 // DipStick wants the position on the H4's landscape grid and turns it upright itself
 static void touch_position(int *x, int *y) {
   int px = touch_px * 2 / DT_SCALE2, py = (touch_py - UI_Y0) * 2 / DT_SCALE2;   // layout pixels, portrait
@@ -544,20 +574,22 @@ static void touch_position(int *x, int *y) {
   *x = py;
   *y = LCD_HEIGHT - 1 - px;
 }
+#endif
 
 static void cross(int x, int y, uint16_t c) { fill(x - 24, y - 2, 49, 5, c); fill(x - 2, y - 24, 5, 49, c); }
 // Three targets: top left, top right, bottom left. Any key skips (touch stays off until it is done).
-// The calibration is in the panel's own pixels, whichever way up the picture is: with the picture
-// turned, each cross is drawn so that it lands on the same spot of the glass as it does upright.
+// The calibration is in the panel's own pixels, whichever way the picture is turned: each cross is
+// drawn where it lands on the same spot of the glass as it does upright.
 static void ui_touch_cal_exec(void) {
-  int16_t tx[3] = {TC_X0, TC_X1, TC_X0}, ty[3] = {TC_Y0, TC_Y0, TC_Y1};
-  if (lcd_flip_get()) for (int s = 0; s < 3; s++) { tx[s] = (int16_t)(LCD_W - 1 - tx[s]); ty[s] = (int16_t)(LCD_H - 1 - ty[s]); }
+  static const int16_t gx[3] = {TC_X0, TC_X1, TC_X0}, gy[3] = {TC_Y0, TC_Y0, TC_Y1};   // on the glass
+  int16_t tx[3], ty[3];                                                                // in the picture
+  for (int s = 0; s < 3; s++) { int x, y; lcd_to_logical(gx[s], gy[s], &x, &y); tx[s] = (int16_t)x; ty[s] = (int16_t)y; }
   int raw[3][2];
   fill(0, 0, LCD_W, LCD_H, C_BG);
-  text(LCD_W / 2, 300, &dt_font_big, C_ACCENT, C_BG, 1, "Touch calibration");
-  text(LCD_W / 2, 350, &dt_font_body, C_TEXT, C_BG, 1, "Touch the centre of each yellow cross");
-  text(LCD_W / 2, 380, &dt_font_body, C_TEXT, C_BG, 1, "with a fingernail or stylus.");
-  text(LCD_W / 2, 430, &dt_font_body, C_MUTED, C_BG, 1, "Any key: skip (keys still work everything)");
+  text(LCD_W / 2, 300 - SCR_DY, &dt_font_big, C_ACCENT, C_BG, 1, "Touch calibration");
+  text(LCD_W / 2, 350 - SCR_DY, &dt_font_body, C_TEXT, C_BG, 1, "Touch the centre of each yellow cross");
+  text(LCD_W / 2, 380 - SCR_DY, &dt_font_body, C_TEXT, C_BG, 1, "with a fingernail or stylus.");
+  text(LCD_W / 2, 430 - SCR_DY, &dt_font_body, C_MUTED, C_BG, 1, "Any key: skip (keys still work everything)");
   while (buttons()) chThdSleepMilliseconds(10);
   {
     // Opened by a tap on its Settings row: wait for that finger to lift, or the
@@ -636,10 +668,10 @@ static void stop(const char *a, const char *b) {
   backlight_set(100);   /* the message must be readable whatever the dimming was doing */
 #endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
-  text(LCD_W / 2, 320, &dt_font_big, C_BAD, C_BG, 1, a);
-  text(LCD_W / 2, 370, &dt_font_body, C_TEXT, C_BG, 1, b);
-  text(LCD_W / 2, 440, &dt_font_body, C_MUTED, C_BG, 1, "To go back to stock: power on holding the middle button");
-  text(LCD_W / 2, 466, &dt_font_body, C_MUTED, C_BG, 1, "and copy the stock update.bin to the drive.");
+  text(LCD_W / 2, 320 - SCR_DY, &dt_font_big, C_BAD, C_BG, 1, a);
+  text(LCD_W / 2, 370 - SCR_DY, &dt_font_body, C_TEXT, C_BG, 1, b);
+  text(LCD_W / 2, 440 - SCR_DY, &dt_font_body, C_MUTED, C_BG, 1, "To go back to stock: power on holding the middle button");
+  text(LCD_W / 2, 466 - SCR_DY, &dt_font_body, C_MUTED, C_BG, 1, "and copy the stock update.bin to the drive.");
   for (;;) delay_ms(100);
 }
 
@@ -686,13 +718,13 @@ int main(void) {
 #endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
-  text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
+  text(LCD_W / 2, 380 - SCR_DY, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
   int rf = rf_init();
   if (!(rf & RF_ADC_RUNNING)) stop("Receiver sampling did not start", "Please report this.");
 #ifdef DT_FV3                               // never run on a real unit: say what was found, for reports
-  text(LCD_W / 2, 440, &dt_font_body, C_MUTED, C_BG, 1, "Experimental build for the NanoVNA-F V3");
-  text(LCD_W / 2, 466, &dt_font_body, C_TEXT, C_BG, 1, rf_v3_lmx() ? "Synthesizers: LMX type" : "Synthesizers: MAX type");
-  if (!(rf & RF_SI5351_FOUND)) text(LCD_W / 2, 492, &dt_font_body, C_BAD, C_BG, 1, "Signal source does not answer");
+  text(LCD_W / 2, 440 - SCR_DY, &dt_font_body, C_MUTED, C_BG, 1, "Experimental build for the NanoVNA-F V3");
+  text(LCD_W / 2, 466 - SCR_DY, &dt_font_body, C_TEXT, C_BG, 1, rf_v3_lmx() ? "Synthesizers: LMX type" : "Synthesizers: MAX type");
+  if (!(rf & RF_SI5351_FOUND)) text(LCD_W / 2, 492 - SCR_DY, &dt_font_body, C_BAD, C_BG, 1, "Signal source does not answer");
   delay_ms(3000);
 #endif
 #ifdef DT_F1                                // never run on a real unit: say so, for reports
@@ -712,7 +744,7 @@ int main(void) {
 #endif
 #ifdef DT_FV2_REVC
   if (!(rf & RF_SI5351_FOUND)) {            // carry on: the screens can still be tried
-    text(LCD_W / 2, 440, &dt_font_body, C_BAD, C_BG, 1, "Signal source does not answer");
+    text(LCD_W / 2, 440 - SCR_DY, &dt_font_body, C_BAD, C_BG, 1, "Signal source does not answer");
     delay_ms(3000);
   }
 #endif
@@ -728,9 +760,13 @@ int main(void) {
     // Left key held at power-on: start in the plainest state, whatever is saved. Nothing is written
     // to flash here; a setting changed afterwards is saved as usual.
     config._brightness = 100;               // (the screen was already put the usual way up, above)
-    text(LCD_W / 2, 440, &dt_font_body, C_ACCENT, C_BG, 1, "Safe start");
-    text(LCD_W / 2, 466, &dt_font_body, C_TEXT, C_BG, 1, "Full brightness, screen upright, USB off.");
-    text(LCD_W / 2, 492, &dt_font_body, C_MUTED, C_BG, 1, "Let go of the key.");
+    text(LCD_W / 2, 440 - SCR_DY, &dt_font_body, C_ACCENT, C_BG, 1, "Safe start");
+#ifdef DT_LAND
+    text(LCD_W / 2, 466 - SCR_DY, &dt_font_body, C_TEXT, C_BG, 1, "Full brightness, ports on the left, USB off.");
+#else
+    text(LCD_W / 2, 466 - SCR_DY, &dt_font_body, C_TEXT, C_BG, 1, "Full brightness, screen upright, USB off.");
+#endif
+    text(LCD_W / 2, 492 - SCR_DY, &dt_font_body, C_MUTED, C_BG, 1, "Let go of the key.");
     for (int n = 0; n < 1000 && (buttons() & BTN_LEFT); n++) delay_ms(10);
     delay_ms(1500);
   }

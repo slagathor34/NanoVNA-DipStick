@@ -12,6 +12,14 @@
 // Themes (one font, one accent; green/orange only for good/act)
 //------------------------------------------------------------------------------
 const dt_theme_t dt_themes[DT_THEME_COUNT] = {
+#ifdef DT_LAND
+  // The landscape build's own: near-black blue, cyan for what you act on, magenta for the trace
+  { "HUD",
+    DT_RGB(4,8,16),      DT_RGB(10,24,40),   DT_RGB(200,228,242), DT_RGB(240,252,255), DT_RGB(104,136,158),
+    DT_RGB(164,194,210), DT_RGB(34,84,112),  DT_RGB(18,40,58),    DT_RGB(0,224,255),   DT_RGB(72,236,255),
+    DT_RGB(0,12,20),     DT_RGB(64,255,168), DT_RGB(255,176,40),  DT_RGB(255,72,200),  DT_RGB(8,30,44),
+    DT_RGB(44,128,120) },
+#endif
   { "DT",
     DT_RGB(0,0,0),       DT_RGB(26,26,26),   DT_RGB(232,232,232), DT_RGB(255,255,255), DT_RGB(140,140,140),
     DT_RGB(207,207,207), DT_RGB(90,90,90),   DT_RGB(38,38,38),    DT_RGB(255,208,0),   DT_RGB(255,208,0),
@@ -198,13 +206,19 @@ static void highlight(int y, int h, dt_color_t bar) {
   dt_rect(0, y, 6, h - 1, bar);
 }
 
+// The longest line wrap() will make, with its NUL: the landscape help page is wide enough for more
+#ifdef DT_LAND
+#define DT_WRAP_MAX 96
+#else
+#define DT_WRAP_MAX 64
+#endif
 // Word-wrapped text, returns the height used
 static int wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const char *s, int line_h) {
-  char line[64];
+  char line[DT_WRAP_MAX];
   int lines = 0;
   while (*s) {
     int len = 0, fit = 0;
-    while (s[len] && len < 63) {
+    while (s[len] && len < DT_WRAP_MAX - 1) {
       if (s[len] == ' ') {
         memcpy(line, s, len); line[len] = 0;
         if (dt_text_width(f, line) > w) break;
@@ -228,11 +242,11 @@ static int wrap(int x, int y, int w, const dt_font_t *f, dt_color_t c, const cha
 
 // Number of lines wrap() would use
 static int wrap_lines(int w, const dt_font_t *f, const char *s) {
-  char line[64];
+  char line[DT_WRAP_MAX];
   int lines = 0;
   while (*s) {
     int len = 0, fit = 0;
-    while (s[len] && len < 63) {
+    while (s[len] && len < DT_WRAP_MAX - 1) {
       if (s[len] == ' ') {
         memcpy(line, s, len); line[len] = 0;
         if (dt_text_width(f, line) > w) break;
@@ -282,9 +296,25 @@ int dt_stars(float swr) {                               // by the SWR as shown, 
 static void rating(int x_right, int y, int s, int n) {
   int pitch = s + s / 2 - 1;                           // 14 px squares step 20, 9 px ones step 12
   int x = x_right - 4 * pitch - s;
-  dt_color_t on = T == &dt_themes[2] ? DT_RGB(230, 165, 0) : DT_RGB(255, 208, 0);
+  dt_color_t on = T->bg == DT_RGB(255, 255, 255) ? DT_RGB(230, 165, 0) : DT_RGB(255, 208, 0);   // the white Day theme
   dt_color_t off = T->rule == T->border ? T->muted : T->border;
   for (int i = 0; i < 5; i++) dt_rect(x + i * pitch, y, s, s, i < n ? on : off);
+}
+
+#ifdef DT_LAND
+#include "dt_screens_land.c"                  // the landscape layout of every screen, in place of the rest of this file
+#else
+// One column: row i is under row i - 1, tightened when the list would run under the keys
+void dt_list_cell(int n, int base_h, int i, int *x, int *y, int *w, int *h) {
+  if (n * base_h > DT_KEYS_Y - DT_STATUS_H) base_h = (DT_KEYS_Y - DT_STATUS_H) / n;
+  *x = 0; *w = DT_W; *y = DT_STATUS_H + i * base_h; *h = base_h;
+}
+int dt_list_hit(int n, int base_h, int x, int y) {
+  (void)x;
+  if (n < 1 || y < DT_STATUS_H) return -1;
+  if (n * base_h > DT_KEYS_Y - DT_STATUS_H) base_h = (DT_KEYS_Y - DT_STATUS_H) / n;
+  int i = (y - DT_STATUS_H) / base_h;
+  return i < n ? i : -1;
 }
 
 static void build_list(const dt_model_t *m, int row_h) {
@@ -1333,3 +1363,4 @@ void dt_screen_build(const dt_model_t *m) {
     case DT_SCR_COAXT:    status_bar(m); build_coaxt(m); break;
   }
 }
+#endif // !DT_LAND
