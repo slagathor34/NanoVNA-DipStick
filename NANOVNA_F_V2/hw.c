@@ -186,7 +186,8 @@ void hw_gpio_init(void) {
 /* ---- backlight. Build L1 dimmed PA10 (timer 1 channel 3), as this port's notes say for Rev.D, and
    on the owner's unit (LCD 004000) the level did not change. So this build tries the pin the rest of
    the family uses: PA2, timer 2 channel 3. PA10 stays the plain high output hw_gpio_init makes it.
-   At 100 % PA2 is a floating input again, exactly as in V0.17, which lights the screen on this unit.
+   Until the first dimming PA2 is not touched at all, exactly as in V0.17, which lights the screen on
+   this unit; going back to 100 % after dimming drives it high.
    Below that the timer switches it at 20 kHz: none of that frequency's harmonics is the receiver's
    150 kHz. The nearest, 140 and 160 kHz, are 10 kHz away, and a reading lasts 0.6 ms or 2 ms: a
    whole number of 10 kHz cycles, so they average to nothing. ---- */
@@ -204,8 +205,10 @@ static uint8_t bl_pwm;   /* 1 only while this firmware itself has set the timer 
                             by the bootloader must never be taken for ours */
 void backlight_set(int percent) {
   if (percent >= 100 || cpu_hz != 168000000u) {       /* full on: no timer involved */
-    pin_mode(GPIOA, 2, PM_IN);
-    if (BL_APB1ENR & 1u) { TMR2_CCER = 0; TMR2_CR1 = 0; }
+    if (!bl_pwm) return;                              /* never dimmed since power-on: PA2 and timer 2 stay
+                                                         exactly as the bootloader left them, as in V0.17 */
+    PIN_HI(GPIOA, 2); pin_mode(GPIOA, 2, PM_OUT2);    /* full on after dimming: driven high */
+    TMR2_CCER = 0; TMR2_CR1 = 0;
     bl_pwm = 0;
     return;
   }
