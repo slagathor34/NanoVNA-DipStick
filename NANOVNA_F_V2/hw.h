@@ -82,6 +82,8 @@ int  touch_raw(int *x, int *y);
 void spi_flash_read(uint32_t addr, uint8_t *buf, uint32_t len);
 /* One band of screen pixels, w x h at (x, y); each pixel has its two bytes swapped (as the SPI screens want) */
 void lcd_blit_swapped(int x, int y, int w, int h, const uint16_t *px);
+void lcd_flip_set(int on);          /* 1: everything drawn from now on is turned half a turn (ports at the bottom) */
+int lcd_flip_get(void);
 /* Where settings and calibrations live, 2 KB sectors. Both return 1 when the flash reads back right. */
 #if defined(DT_FV2_REVC) || defined(DT_FV3)
 #define FLASH2_BASE   0x0803C000u       /* no second bank: the space after the program (see link_revc.ld) */

@@ -186,14 +186,33 @@ static uint32_t checksum(const void *p, uint32_t len) {
   return v;
 }
 
+#ifdef DT_FV2_REVD
+// "Ports at bottom" is kept in a byte the released V0.17 never reads, and the flag V0.17 does read
+// (it would turn touch and keys round under a picture it cannot turn) is always written as 0.
+// Flash V0.17 back and it starts upright and usable; come back here and the screen is as it was left.
+#define FV2_FLIP_MARK 0xA5
+#define FV2_FLAG_ROT_ALT 0x01               // DT_FLAG_ROT_ALT, checked against dt_ui.c further down
+#endif
 static int config_save(void) {
   config.magic = FV2_MAGIC;
+#ifdef DT_FV2_REVD
+  uint8_t flip = DT_CFG_FLAGS_RAW & FV2_FLAG_ROT_ALT;
+  config._spare = flip ? FV2_FLIP_MARK : 0;
+  DT_CFG_FLAGS_RAW &= (uint8_t)~FV2_FLAG_ROT_ALT;
+#endif
   config.checksum = checksum(&config, offsetof(config_t, checksum));
-  return flash2_erase(CONFIG_ADDR, FLASH2_SECTOR) && flash2_write(CONFIG_ADDR, &config, sizeof config) ? 0 : -1;
+  int ok = flash2_erase(CONFIG_ADDR, FLASH2_SECTOR) && flash2_write(CONFIG_ADDR, &config, sizeof config);
+#ifdef DT_FV2_REVD
+  DT_CFG_FLAGS_RAW |= flip;
+#endif
+  return ok ? 0 : -1;
 }
 static void config_load(void) {
   const config_t *c = (const config_t *)CONFIG_ADDR;
   if (c->magic == FV2_MAGIC && c->checksum == checksum(c, offsetof(config_t, checksum))) config = *c;
+#ifdef DT_FV2_REVD
+  DT_CFG_FLAGS_RAW = (uint8_t)((DT_CFG_FLAGS_RAW & ~FV2_FLAG_ROT_ALT) | (config._spare == FV2_FLIP_MARK ? FV2_FLAG_ROT_ALT : 0));
+#endif
 }
 
 static const properties_t *get_properties(int id) {
@@ -420,7 +439,11 @@ static void set_trace_enable(int t, bool e) { trace[t].enabled = e; }
 static void plot_set_measure_mode(int m) { (void)m; }
 static void request_to_redraw(int f) { redraw_request |= (uint16_t)f; }
 static void si5351_set_band_mode(uint16_t t) { (void)t; }
+#ifdef DT_FV2_REVD
+static void lcd_set_rotation(uint8_t r) { lcd_flip_set(r == 1); }   // 1 = DT_ROT_PORTRAIT_ALT (checked further down)
+#else
 static void lcd_set_rotation(uint8_t r) { (void)r; }
+#endif
 static void lcd_set_flip(bool f) { (void)f; }
 #ifdef DT_FV2_REVD
 #define __LCD_BRIGHTNESS__
@@ -524,8 +547,11 @@ static void touch_position(int *x, int *y) {
 
 static void cross(int x, int y, uint16_t c) { fill(x - 24, y - 2, 49, 5, c); fill(x - 2, y - 24, 5, 49, c); }
 // Three targets: top left, top right, bottom left. Any key skips (touch stays off until it is done).
+// The calibration is in the panel's own pixels, whichever way up the picture is: with the picture
+// turned, each cross is drawn so that it lands on the same spot of the glass as it does upright.
 static void ui_touch_cal_exec(void) {
-  static const int16_t tx[3] = {TC_X0, TC_X1, TC_X0}, ty[3] = {TC_Y0, TC_Y0, TC_Y1};
+  int16_t tx[3] = {TC_X0, TC_X1, TC_X0}, ty[3] = {TC_Y0, TC_Y0, TC_Y1};
+  if (lcd_flip_get()) for (int s = 0; s < 3; s++) { tx[s] = (int16_t)(LCD_W - 1 - tx[s]); ty[s] = (int16_t)(LCD_H - 1 - ty[s]); }
   int raw[3][2];
   fill(0, 0, LCD_W, LCD_H, C_BG);
   text(LCD_W / 2, 300, &dt_font_big, C_ACCENT, C_BG, 1, "Touch calibration");
@@ -591,6 +617,9 @@ void dt_ui_start(void);
 void dt_ui_enter(void);
 #include "../vna_modules/dt_analyzer.c"
 #include "../vna_modules/dt_ui.c"
+#ifdef DT_FV2_REVD
+_Static_assert(DT_ROT_PORTRAIT_ALT == 1 && DT_FLAG_ROT_ALT == FV2_FLAG_ROT_ALT, "the flip values used above are dt_ui.c's");
+#endif
 #include "callsign.c"
 
 static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector * 512u, buf, 512); }
@@ -650,6 +679,11 @@ int main(void) {
   time_init();
   bat_init();
   touch_init();
+#ifdef DT_FV2_REVD
+  config_load();                            // before the first drawing: the start screen is already the saved way up
+  if (safe_start) DT_CFG_FLAGS_RAW &= (uint8_t)~FV2_FLAG_ROT_ALT;   // in RAM only
+  lcd_flip_set(DT_CFG_FLAGS_RAW & FV2_FLAG_ROT_ALT);
+#endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
   if (!xtal) stop("Clock crystal not running", "DipStick cannot measure without it.");
   text(LCD_W / 2, 380, &dt_font_big, C_ACCENT, C_BG, 1, "DipStick");
@@ -683,8 +717,9 @@ int main(void) {
   }
 #endif
 
+#ifndef DT_FV2_REVD
   config_load();
-#ifdef DT_FV2_REVD
+#else
   // Settings steps the brightness 25, 50, 75, 100. Anything else (70 was the stored default before
   // the F V2 could dim) is full brightness, in the setting as well as on the screen.
   if (config._brightness != 25 && config._brightness != 50 && config._brightness != 75) config._brightness = 100;
@@ -692,8 +727,7 @@ int main(void) {
   if (safe_start) {
     // Left key held at power-on: start in the plainest state, whatever is saved. Nothing is written
     // to flash here; a setting changed afterwards is saved as usual.
-    config._brightness = 100;
-    DT_CFG_FLAGS_RAW &= (uint8_t)~0x01;     // DT_FLAG_ROT_ALT: screen the usual way up
+    config._brightness = 100;               // (the screen was already put the usual way up, above)
     text(LCD_W / 2, 440, &dt_font_body, C_ACCENT, C_BG, 1, "Safe start");
     text(LCD_W / 2, 466, &dt_font_body, C_TEXT, C_BG, 1, "Full brightness, screen upright, USB off.");
     text(LCD_W / 2, 492, &dt_font_body, C_MUTED, C_BG, 1, "Let go of the key.");

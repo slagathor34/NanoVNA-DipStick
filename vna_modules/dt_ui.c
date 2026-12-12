@@ -78,7 +78,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
 #define DT_VERSION "DT-1.16"      // shown on the About screen (H4 and V2 builds)
-#define DT_FV2_VERSION "V0.17-L1b" // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
+#define DT_FV2_VERSION "V0.17-L2" // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -114,8 +114,8 @@ static void dt_fv2_set_lcd(const uint8_t id[3]) {
 #define DT_FV2_REVD              /* the NanoVNA-F V2 Rev.D build itself, not the boards built from the same files */
 #endif
 #if defined(DT_FV2_REVD)
-// NanoVNA-F V2 Rev.D: as the other F boards below, but its backlight can be dimmed.
-enum { S_THEME, S_BRIGHT, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_SCREEN = S_COUNT, S_GEN, S_BACKUP, S_RESTORE, S_DFU };
+// NanoVNA-F V2 Rev.D: as the other F boards below, but its backlight can be dimmed and its picture turned over.
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_GEN = S_COUNT, S_BACKUP, S_RESTORE, S_DFU };
 #elif defined(DT_FV2)
 // NanoVNA-F V2: no SD card, no H4 generator chip, firmware goes in through its own
 // U-disk bootloader, and the screen has one way up. Entries past S_COUNT are never
@@ -681,7 +681,9 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_LIST; M.title = "SETTINGS";
     M.items[S_THEME].label = "Theme";               M.items[S_THEME].value = dt_themes[M.theme].name;
     M.items[S_BRIGHT].label = "Brightness";         M.items[S_BRIGHT].value = bright;
-#ifdef DT_V2
+#if defined(DT_FV2_REVD)
+    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports at bottom" : "Ports on top";
+#elif defined(DT_V2)
     // The SAA-2N's panel sits the other way round from the H4's: its upright
     // view is the alternative rotation, which the V2 host sets as its default
     M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Normal" : "Flipped";
@@ -2005,7 +2007,7 @@ static void dt_key(int k) {
 //------------------------------------------------------------------------------
 // Landscape touch coordinates (from the touch calibration) to portrait screen coordinates
 static void dt_touch_to_portrait(int lx, int ly, int *x, int *y) {
-  if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) { *x = ly; *y = LCD_WIDTH - 1 - lx; }
+  if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) { *x = ly; *y = DT_H - 1 - lx; }   // the layout's own height: 480, or 532 on the F V2
   else                                { *x = LCD_HEIGHT - 1 - ly; *y = lx; }
 }
 

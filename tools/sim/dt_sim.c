@@ -636,9 +636,9 @@ static int dt_sim_fv2(void) {
       if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
 #ifdef DT_FV2_REVD
-    expect("seven settings: Brightness, and none for hardware the F V2 lacks", M.n_items == 7 && other == 1 && !strcmp(M.items[S_BRIGHT].label, "Brightness")); }
+    expect("eight settings: Brightness and Screen, and none for hardware the F V2 lacks", M.n_items == 8 && other == 2 && !strcmp(M.items[S_BRIGHT].label, "Brightness") && !strcmp(M.items[S_SCREEN].label, "Screen") && !strcmp(M.items[S_SCREEN].value, "Ports on top")); }
   { // every entry the F V2 does not list still has a place inside the list's storage
-    static const int hidden[] = {S_SCREEN, S_GEN, S_BACKUP, S_RESTORE, S_DFU};
+    static const int hidden[] = {S_GEN, S_BACKUP, S_RESTORE, S_DFU};
     int inside = 1;
     for (unsigned i = 0; i < sizeof hidden / sizeof hidden[0]; i++) if (hidden[i] < S_COUNT || hidden[i] >= DT_LIST_MAX) inside = 0;
     expect("hidden settings stay inside the list", inside); }
@@ -651,6 +651,38 @@ static int dt_sim_fv2(void) {
     dt_build_model();
     expect("brightness steps 25, 50, 75, 100 and wraps", ok && !strcmp(M.items[S_BRIGHT].value, "25%"));
     while (config._brightness != 100) push();
+    dt_go(V_SETTINGS, 0); dt_build_model(); }
+  { // Screen: ports at bottom. The picture is turned by the board code; here, that touch and keys follow.
+    // A finger on the glass is reported in the panel's own coordinates (as tap() gives them), so a
+    // target drawn at (x, y) is, with the picture turned, under the finger at (319 - x, DT_H - 1 - y).
+    dt_go(V_SETTINGS, S_SCREEN); push(); dt_build_model();
+    expect("Screen turns to ports at bottom", (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT_ALT && !strcmp(M.items[S_SCREEN].value, "Ports at bottom"));
+    int rh = list_row_h(), wrong = 0;
+#define TURNED_TAP(x, y) tap(DT_W - 1 - (x), DT_H - 1 - (y))
+    dt_go(V_SETTINGS, 0);
+    TURNED_TAP(160, DT_STATUS_H + S_JOG * rh + rh / 2);
+    if (U.view != V_SETTINGS || U.sel != S_JOG || !(DT_CFG_FLAGS & DT_FLAG_JOG_REV)) wrong++;
+    TURNED_TAP(160, DT_STATUS_H + S_JOG * rh + rh / 2);
+    if (DT_CFG_FLAGS & DT_FLAG_JOG_REV) wrong++;
+    { int itu0 = dt_itu; TURNED_TAP(160, DT_STATUS_H + S_ITU * rh + rh / 2); if (U.sel != S_ITU || dt_itu == itu0) wrong++;
+      while (dt_itu != itu0) TURNED_TAP(160, DT_STATUS_H + S_ITU * rh + rh / 2); }
+    expect("turned: a tap on a settings row reaches that row, near the top and near the bottom", wrong == 0);
+    dt_go(V_SETTINGS, 0);
+    TURNED_TAP(20, 4);
+    expect("turned: a tap on the title opens help", U.view == V_HELP);
+    { dt_build_model();
+      int k = -1, x = -1;
+      for (int i = 0; i < 5 && M.keys[i]; i++) if (!strcmp(M.keys[i], "BACK")) k = i;
+      for (int px = 0; k >= 0 && px < 320; px++) if (dt_key_at(&M, px) == k) { x = px + 10; break; }
+      TURNED_TAP(x, DT_H - 3);                // the last lines of the 532-line layout, past line 480
+      expect("turned: the BACK key is reached at the very bottom of the layout", x >= 0 && U.view == V_SETTINGS); }
+#undef TURNED_TAP
+    dt_go(V_SETTINGS, 2); jog(1);
+    expect("turned: the same key now moves the other way", U.sel == 1);
+    dt_go(V_SETTINGS, S_SCREEN); push(); dt_build_model();
+    expect("and back to ports on top", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT);
+    dt_go(V_SETTINGS, 2); jog(1);
+    expect("upright: that key moves down the list", U.sel == 3);
     dt_go(V_SETTINGS, 0); dt_build_model(); }
 #else
     expect("six settings, none for hardware the F V2 lacks", M.n_items == 6 && other == 0); }

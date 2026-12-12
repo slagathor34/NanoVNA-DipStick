@@ -48,8 +48,10 @@
 #define FSMC_BCR1   REG(0xA0000000)
 #define FSMC_BTR1   REG(0xA0000004)
 #define FSMC_BWTR1  REG(0xA0000104)
+#ifndef LCD_CMD   /* the PC test of the drawing code supplies a simulated panel instead */
 #define LCD_CMD (*(volatile uint16_t *)0x60000000)
 #define LCD_DAT (*(volatile uint16_t *)0x60020000)
+#endif
 
 uint32_t cpu_hz = 8000000;
 
@@ -330,7 +332,15 @@ void lcd_init(void) {
   delay_ms(10);
 }
 
+/* The picture turned half a turn, in software: the window is mirrored to the opposite corner and
+   every drawing routine sends its pixels last to first. The panel's own orientation register is
+   left alone, so this is the same on every panel type. */
+static uint8_t lcd_flipped;
+void lcd_flip_set(int on) { lcd_flipped = on ? 1 : 0; }
+int lcd_flip_get(void) { return lcd_flipped; }
+
 static void lcd_window(int x, int y, int w, int h) {
+  if (lcd_flipped) { x = LCD_W - x - w; y = LCD_H - y - h; }
   int x1 = x + w - 1, y1 = y + h - 1;
   lcd_reg(0x2A00, x >> 8); lcd_reg(0x2A01, x & 0xFF); lcd_reg(0x2A02, x1 >> 8); lcd_reg(0x2A03, x1 & 0xFF);
   lcd_reg(0x2B00, y >> 8); lcd_reg(0x2B01, y & 0xFF); lcd_reg(0x2B02, y1 >> 8); lcd_reg(0x2B03, y1 & 0xFF);
@@ -427,11 +437,17 @@ void text(int x, int y, const dt_font_t *f, uint16_t fg, uint16_t bg, int align,
     }
   }
   lcd_window(lft, top, bw, bh);
-  for (int i = 0; i < bw * bh; i++) LCD_DAT = ramp[TB_GET(i)];
+  if (lcd_flipped) { for (int i = bw * bh - 1; i >= 0; i--) LCD_DAT = ramp[TB_GET(i)]; }
+  else for (int i = 0; i < bw * bh; i++) LCD_DAT = ramp[TB_GET(i)];
 }
 
 void lcd_blit_swapped(int x, int y, int w, int h, const uint16_t *px) {
+  if (w <= 0 || h <= 0) return;
   lcd_window(x, y, w, h);
+  if (lcd_flipped) {
+    for (int32_t i = (int32_t)w * h - 1; i >= 0; i--) LCD_DAT = (uint16_t)((px[i] >> 8) | (px[i] << 8));
+    return;
+  }
   for (int32_t n = (int32_t)w * h; n > 0; n--, px++) LCD_DAT = (uint16_t)((*px >> 8) | (*px << 8));
 }
 
@@ -534,7 +550,10 @@ void spi_flash_read(uint32_t addr, uint8_t *buf, uint32_t len) {
 #endif
 static int fl_wait(void) {
 #ifdef DT_FV2_REVC
-  __asm volatile ("dsb"); spin(40);               /* the busy flag may come up late */
+#ifndef DT_HOST_TEST
+  __asm volatile ("dsb");
+#endif
+  spin(40);               /* the busy flag may come up late */
 #endif
   for (uint32_t n = 0; n < 4000000u; n++) {
     uint32_t st = FL_STS2;
