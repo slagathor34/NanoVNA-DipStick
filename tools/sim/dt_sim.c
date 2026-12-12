@@ -635,7 +635,26 @@ static int dt_sim_fv2(void) {
     for (int i = 0; i < M.n_items; i++)
       if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
+#ifdef DT_FV2_REVD
+    expect("seven settings: Brightness, and none for hardware the F V2 lacks", M.n_items == 7 && other == 1 && !strcmp(M.items[S_BRIGHT].label, "Brightness")); }
+  { // every entry the F V2 does not list still has a place inside the list's storage
+    static const int hidden[] = {S_SCREEN, S_GEN, S_BACKUP, S_RESTORE, S_DFU};
+    int inside = 1;
+    for (unsigned i = 0; i < sizeof hidden / sizeof hidden[0]; i++) if (hidden[i] < S_COUNT || hidden[i] >= DT_LIST_MAX) inside = 0;
+    expect("hidden settings stay inside the list", inside); }
+  { // Brightness steps 25, 50, 75, 100 and round again, reaching the backlight each time
+    static const int want[] = {25, 50, 75, 100, 25};
+    int ok = 1;
+    config._brightness = 100;
+    dt_go(V_SETTINGS, S_BRIGHT);
+    for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) { push(); if (config._brightness != want[i] || brightness_set != want[i]) ok = 0; }
+    dt_build_model();
+    expect("brightness steps 25, 50, 75, 100 and wraps", ok && !strcmp(M.items[S_BRIGHT].value, "25%"));
+    while (config._brightness != 100) push();
+    dt_go(V_SETTINGS, 0); dt_build_model(); }
+#else
     expect("six settings, none for hardware the F V2 lacks", M.n_items == 6 && other == 0); }
+#endif
   expect("touch calibration is the F V2's own", !strcmp(M.items[S_TOUCH].value, "3 crosses"));
   snap("fv2_settings");
   dt_go(V_ABOUT, 0); dt_build_model();

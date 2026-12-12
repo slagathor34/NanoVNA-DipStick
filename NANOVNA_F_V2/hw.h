@@ -6,6 +6,10 @@
 #include <stdint.h>
 #include "dt_fonts.h"
 
+#if defined(DT_FV2) && !defined(DT_FV2_REVC) && !defined(DT_FV3) && !defined(DT_F1) && !defined(DT_FV2_REVD)
+#define DT_FV2_REVD              /* the NanoVNA-F V2 Rev.D build itself, not the boards built from the same files */
+#endif
+
 #define REG(a) (*(volatile uint32_t *)(a))
 #define GPIOA 0x40010800
 #define GPIOB 0x40010C00
@@ -49,6 +53,9 @@ void delay_ms(uint32_t ms);
 void wdt_feed(void);             /* in case the bootloader started the watchdog */
 void udelay(uint32_t us);
 void lcd_init(void);
+#ifdef DT_FV2_REVD
+void backlight_set(int percent); /* 100 = full on (a plain pin, as at start-up); below that the backlight is dimmed */
+#endif
 extern uint8_t lcd_id[3];      /* the screen's ID bytes (the bootloader shows them as "LCD:") */
 extern uint8_t lcd_alt;        /* 1 = right key held at power-on */
 void fill(int x, int y, int w, int h, uint16_t c);

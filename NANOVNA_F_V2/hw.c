@@ -36,6 +36,7 @@
 #define RCC_CFGR    REG(0x40021004)
 #define RCC_CIR     REG(0x40021008)
 #define RCC_AHBENR  REG(0x40021014)
+#define RCC_APB2RSTR REG(0x4002100C)
 #define RCC_APB2ENR REG(0x40021018)
 #define RCC_MISC2   REG(0x40021054)   /* Artery: bits 5:4 = smooth clock switching */
 #define FLASH_ACR   REG(0x40022000)
@@ -180,6 +181,49 @@ void hw_gpio_init(void) {
   PIN_HI(GPIOD, 6); pin_mode(GPIOD, 6, PM_OUT2);
   PIN_HI(GPIOE, 1); pin_mode(GPIOE, 1, PM_OUT2);
 }
+
+#ifdef DT_FV2_REVD
+/* ---- backlight: PA10 is timer 1 channel 3. At 100 % the pin is a plain high output, exactly as
+   hw_gpio_init leaves it. Below that the timer switches it at 20 kHz: none of that frequency's
+   harmonics is the receiver's 150 kHz. The nearest, 140 and 160 kHz, are 10 kHz away, and a reading
+   lasts 0.6 ms or 2 ms: a whole number of 10 kHz cycles, so they average to nothing. ---- */
+#define TMR1_CR1   REG(0x40012C00)
+#define TMR1_EGR   REG(0x40012C14)
+#define TMR1_CCMR2 REG(0x40012C1C)
+#define TMR1_CCER  REG(0x40012C20)
+#define TMR1_PSC   REG(0x40012C28)
+#define TMR1_ARR   REG(0x40012C2C)
+#define TMR1_CCR3  REG(0x40012C3C)
+#define TMR1_BDTR  REG(0x40012C44)
+#define BL_PERIOD  (168000000u / 20000u)              /* timer 1 counts at the core clock on the crystal */
+void backlight_set(int percent) {
+  if (percent >= 100 || cpu_hz != 168000000u) {       /* full on: no timer involved */
+    PIN_HI(GPIOA, 10); pin_mode(GPIOA, 10, PM_OUT50);
+    if (RCC_APB2ENR & (1u << 11)) { TMR1_BDTR = 0; TMR1_CCER = 0; TMR1_CR1 = 0; }
+    return;
+  }
+  if (percent < 5) percent = 5;                       /* never dark */
+  if ((RCC_APB2ENR & (1u << 11)) && (TMR1_CR1 & 1u) && (TMR1_BDTR & (1u << 15))) {
+    TMR1_CCR3 = BL_PERIOD * (uint32_t)percent / 100u; /* already dimming: only the level changes */
+    return;
+  }
+  RCC_APB2ENR |= 1u << 11;                            /* timer 1 clock */
+  (void)RCC_APB2ENR;                                  /* the clock is on before the next write */
+  RCC_APB2RSTR |= 1u << 11;                           /* whatever the bootloader did with this timer is gone */
+  RCC_APB2RSTR &= ~(1u << 11);
+  (void)RCC_APB2RSTR;
+  TMR1_CR1 = 0;
+  TMR1_PSC = 0;
+  TMR1_ARR = BL_PERIOD - 1;
+  TMR1_CCR3 = BL_PERIOD * (uint32_t)percent / 100u;
+  TMR1_CCMR2 = (6u << 4) | (1u << 3);                 /* channel 3: high while the count is below CCR3; buffered */
+  TMR1_CCER = 1u << 8;                                /* channel 3 output on, active high */
+  TMR1_BDTR = 1u << 15;                               /* main output enable: without it the pin stays low */
+  TMR1_EGR = 1;                                       /* load the buffered values */
+  TMR1_CR1 = (1u << 7) | 1u;
+  pin_mode(GPIOA, 10, PM_AF50);
+}
+#endif
 
 int buttons(void) {
   uint32_t idr = G_IDR(GPIOC);
