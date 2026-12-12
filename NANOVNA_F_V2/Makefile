@@ -20,7 +20,7 @@ CFLAGS  = -mcpu=cortex-m3 -mthumb -O2 -ffunction-sections -fdata-sections -fno-s
           -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -std=gnu11 $(DEFS) -I. -I.. -I../vna_modules
 LDFLAGS = -T $(LD) -nostartfiles -Wl,--gc-sections -specs=nano.specs -specs=nosys.specs
 SRCS    = dipstick.c hw.c $(RF) startup.c dt_fonts_x15.c ../vna_modules/dt_screens.c ../vna_modules/dt_gfx.c
-VERSION = V0.17-L1
+VERSION = V0.17-L1b
 OUT     = build/NanoVNA-$(BOARD)_DipStick-$(VERSION)
 V3VERSION = V0.2
 ifeq ($(V3),1)
