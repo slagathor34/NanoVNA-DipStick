@@ -301,9 +301,18 @@ static void rating(int x_right, int y, int s, int n) {
   for (int i = 0; i < 5; i++) dt_rect(x + i * pitch, y, s, s, i < n ? on : off);
 }
 
+// On the F V2 Rev.D (DT_LAND) this file's layouts and the landscape ones (dt_screens_land.c) are both
+// in the build. What dt_ui.c calls by name exists twice, so the ones here are compiled as p_... and
+// the public names, at the end of this file, pass on to the layout in use.
 #ifdef DT_LAND
-#include "dt_screens_land.c"                  // the landscape layout of every screen, in place of the rest of this file
-#else
+#define dt_list_cell p_list_cell
+#define dt_list_hit p_list_hit
+#define dt_chart_hit p_chart_hit
+#define dt_coax_hit p_coax_hit
+#define dt_vf_key_at p_vf_key_at
+#define dt_kp_key_at p_kp_key_at
+#define dt_screen_build p_screen_build
+#endif
 // One column: row i is under row i - 1, tightened when the list would run under the keys
 void dt_list_cell(int n, int base_h, int i, int *x, int *y, int *w, int *h) {
   if (n * base_h > DT_KEYS_Y - DT_STATUS_H) base_h = (DT_KEYS_Y - DT_STATUS_H) / n;
@@ -1363,4 +1372,117 @@ void dt_screen_build(const dt_model_t *m) {
     case DT_SCR_COAXT:    status_bar(m); build_coaxt(m); break;
   }
 }
-#endif // !DT_LAND
+
+#ifdef DT_LAND
+//------------------------------------------------------------------------------
+// The landscape layouts, and the public names for whichever layout is in use
+//------------------------------------------------------------------------------
+#undef dt_list_cell
+#undef dt_list_hit
+#undef dt_chart_hit
+#undef dt_coax_hit
+#undef dt_vf_key_at
+#undef dt_kp_key_at
+#undef dt_screen_build
+#undef G_X
+#undef G_Y
+#undef G_W
+#undef G_H
+#undef SM_CX
+#undef SM_CY
+#undef SM_R
+#undef DT_PORT1_HINT
+#define dt_list_cell l_list_cell
+#define dt_list_hit l_list_hit
+#define dt_chart_hit l_chart_hit
+#define dt_coax_hit l_coax_hit
+#define dt_vf_key_at l_vf_key_at
+#define dt_kp_key_at l_kp_key_at
+#define dt_screen_build l_screen_build
+#define build_list l_build_list
+#define build_owner l_build_owner
+#define graph_x l_graph_x
+#define graph_y l_graph_y
+#define build_check l_build_check
+#define meter_x l_meter_x
+#define build_tune l_build_tune
+#define cal_part l_cal_part
+#define cal_header l_cal_header
+#define build_cal_step l_build_cal_step
+#define build_cal_done l_build_cal_done
+#define qr_block l_qr_block
+#define build_about l_build_about
+#define smith_px l_smith_px
+#define smith_py l_smith_py
+#define smith_z l_smith_z
+#define smith_circle l_smith_circle
+#define build_smith l_build_smith
+#define chart_x l_chart_x
+#define chart_frame l_chart_frame
+#define chart_marker l_chart_marker
+#define swr_chart_y l_swr_chart_y
+#define rx_chart_y l_rx_chart_y
+#define build_swr_chart l_build_swr_chart
+#define build_rx_chart l_build_rx_chart
+#define build_chart l_build_chart
+#define fmt_len l_fmt_len
+#define build_coax_sheet l_build_coax_sheet
+#define build_vf l_build_vf
+#define build_cable l_build_cable
+#define build_help l_build_help
+#define dt_kp_keys l_kp_keys
+#define build_keypad l_build_keypad
+#define build_coaxt l_build_coaxt
+#include "dt_screens_land.c"
+#undef dt_list_cell
+#undef dt_list_hit
+#undef dt_chart_hit
+#undef dt_coax_hit
+#undef dt_vf_key_at
+#undef dt_kp_key_at
+#undef dt_screen_build
+#undef build_list
+#undef build_owner
+#undef graph_x
+#undef graph_y
+#undef build_check
+#undef meter_x
+#undef build_tune
+#undef cal_part
+#undef cal_header
+#undef build_cal_step
+#undef build_cal_done
+#undef qr_block
+#undef build_about
+#undef smith_px
+#undef smith_py
+#undef smith_z
+#undef smith_circle
+#undef build_smith
+#undef chart_x
+#undef chart_frame
+#undef chart_marker
+#undef swr_chart_y
+#undef rx_chart_y
+#undef build_swr_chart
+#undef build_rx_chart
+#undef build_chart
+#undef fmt_len
+#undef build_coax_sheet
+#undef build_vf
+#undef build_cable
+#undef build_help
+#undef dt_kp_keys
+#undef build_keypad
+#undef build_coaxt
+
+void dt_list_cell(int n, int base_h, int i, int *x, int *y, int *w, int *h) {
+  if (dt_land) l_list_cell(n, base_h, i, x, y, w, h); else p_list_cell(n, base_h, i, x, y, w, h);
+}
+int dt_list_hit(int n, int base_h, int x, int y) { return dt_land ? l_list_hit(n, base_h, x, y) : p_list_hit(n, base_h, x, y); }
+int dt_chart_hit(const dt_model_t *m, int x, int y) { return dt_land ? l_chart_hit(m, x, y) : p_chart_hit(m, x, y); }
+int dt_coax_hit(const dt_model_t *m, int x, int y) { return dt_land ? l_coax_hit(m, x, y) : p_coax_hit(m, x, y); }
+int dt_vf_key_at(int x, int y) { return dt_land ? l_vf_key_at(x, y) : p_vf_key_at(x, y); }
+char dt_kp_key_at(int x, int y) { return dt_land ? l_kp_key_at(x, y) : p_kp_key_at(x, y); }
+void dt_screen_build(const dt_model_t *m) { if (dt_land) l_screen_build(m); else p_screen_build(m); }
+#endif

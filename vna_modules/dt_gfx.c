@@ -5,6 +5,10 @@
 #include <string.h>
 #include "dt_gfx.h"
 
+#ifdef DT_LAND
+uint8_t dt_land;                 // 1: the landscape layout is in use (see dt_gfx.h)
+#endif
+
 #define DT_MAX_PRIMS   150
 #define DT_MAX_POINTS  1200                     // Smith chart: grid circles plus a 101-point trace
 #define DT_TEXT_POOL  2048

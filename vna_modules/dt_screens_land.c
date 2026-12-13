@@ -1,6 +1,8 @@
 /*
- * Dude Tested UI screens, landscape layout (DT_LAND): #included by dt_screens.c in place of the
- * portrait builders. 533 x 320 layout pixels, drawn 799 x 480 on the NanoVNA-F V2 held on its side.
+ * Dude Tested UI screens, landscape layout (DT_LAND): #included at the end of dt_screens.c, beside
+ * the portrait builders, and used while dt_land is set (Settings > Screen > Ports left / right).
+ * 533 x 320 layout pixels, drawn 799 x 480 on the NanoVNA-F V2 held on its side. dt_screens.c gives
+ * the names this file shares with the portrait builders an l_ prefix while it is compiled.
  *
  * Every screen is the same two columns under the status bar, with the keys along the bottom:
  *   left   the number that matters and its detail rows (or the list)
@@ -16,6 +18,8 @@
  * GPL v3 or later, same as NanoVNA-D.
  */
 const char *dt_land_call;                     // the owner's line (callsign.txt), or NULL: set by dt_ui.c
+
+#undef CW
 
 #define CW   DT_COL_W                         // left column: x 0 .. CW-1
 #define RX   (DT_COL_W + 1)                   // right column starts here (one line of divider between them)
@@ -1080,8 +1084,6 @@ static void build_cable(const dt_model_t *m) {
 //------------------------------------------------------------------------------
 // Help: paragraphs of m->note, split at '\n', across the whole width
 //------------------------------------------------------------------------------
-uint8_t dt_help_clipped;     // the last help page lost text: a paragraph too long for the buffer, or more than a page
-
 // wrap(), with the first line starting `indent` further right (room for a heading before it)
 static int l_wrap_in(int x, int y, int w, int indent, const dt_font_t *f, dt_color_t c, const char *s, int line_h) {
   char line[DT_WRAP_MAX];

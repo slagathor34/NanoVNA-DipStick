@@ -35,17 +35,18 @@
 #define PM_AF50   0xB
 #define PM_AF2    0xA
 
-// The panel is 480 x 800. LCD_W and LCD_H are the screen as drawn on: the same, or, in the
-// landscape build (DT_LAND), the panel on its side.
+// The panel is 480 x 800. LCD_W and LCD_H are the screen as drawn on: the same, or, where the
+// picture can be on its side (DT_LAND: Rev.D) and is (lcd_land_set), 800 x 480.
 #define PANEL_W 480
 #define PANEL_H 800
 #ifdef DT_LAND
-#define LCD_W PANEL_H
-#define LCD_H PANEL_W
+extern uint8_t lcd_land;            /* 1: drawing coordinates are the panel on its side. Set with lcd_land_set(). */
+void lcd_land_set(int on);
 #else
-#define LCD_W PANEL_W
-#define LCD_H PANEL_H
+#define lcd_land 0
 #endif
+#define LCD_W (lcd_land ? PANEL_H : PANEL_W)
+#define LCD_H (lcd_land ? PANEL_W : PANEL_H)
 #define RGB(r, g, b) (uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3))
 #define C_BG     RGB(0, 0, 0)
 #define C_TEXT   RGB(255, 255, 255)

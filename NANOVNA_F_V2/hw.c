@@ -333,29 +333,28 @@ void lcd_init(void) {
 }
 
 /* The picture turned half a turn, in software: the window is mirrored to the opposite corner and
-   every drawing routine sends its pixels last to first. The landscape build (DT_LAND) is turned a
+   every drawing routine sends its pixels last to first. On its side (lcd_land) the picture is turned a
    quarter turn the same way, by the order the pixels are sent in. The panel's own orientation
    register is left alone, so all of this is the same on every panel type. */
 static uint8_t lcd_flipped;
 void lcd_flip_set(int on) { lcd_flipped = on ? 1 : 0; }
 int lcd_flip_get(void) { return lcd_flipped; }
 
-void lcd_to_panel(int x, int y, int *px, int *py) {
 #ifdef DT_LAND
-  int ux = PANEL_W - 1 - y, uy = x;           // on its side: the picture's left edge is the panel's top
-#else
-  int ux = x, uy = y;
+uint8_t lcd_land;
+void lcd_land_set(int on) { lcd_land = on ? 1 : 0; }
 #endif
+
+void lcd_to_panel(int x, int y, int *px, int *py) {
+  int ux = x, uy = y;
+  if (lcd_land) { ux = PANEL_W - 1 - y; uy = x; }   // on its side: the picture's left edge is the panel's top
   *px = lcd_flipped ? PANEL_W - 1 - ux : ux;
   *py = lcd_flipped ? PANEL_H - 1 - uy : uy;
 }
 void lcd_to_logical(int px, int py, int *x, int *y) {
   if (lcd_flipped) { px = PANEL_W - 1 - px; py = PANEL_H - 1 - py; }
-#ifdef DT_LAND
-  *x = py; *y = PANEL_W - 1 - px;
-#else
-  *x = px; *y = py;
-#endif
+  if (lcd_land) { *x = py; *y = PANEL_W - 1 - px; }
+  else { *x = px; *y = py; }
 }
 
 // Window in panel pixels (turned over here when the picture is flipped)
@@ -371,19 +370,17 @@ static void lcd_window(int x, int y, int w, int h) {
 // The panel fills its window a row of its own at a time. Upright that is the block's reading order
 // (index i = row * w + column), or the reverse when the picture is flipped. On its side a panel row
 // is a column of the block read upwards, columns left to right; flipped, the reverse of that.
-#ifdef DT_LAND
-static void lcd_area(int x, int y, int w, int h) { lcd_window(PANEL_W - y - h, x, h, w); }
+static void lcd_area(int x, int y, int w, int h) {
+  if (lcd_land) lcd_window(PANEL_W - y - h, x, h, w);
+  else lcd_window(x, y, w, h);
+}
 #define LCD_EMIT(w, h, PX) do { \
-    if (!lcd_flipped) { for (int b_ = 0; b_ < (w); b_++) for (int a_ = (h) - 1; a_ >= 0; a_--) { int i = a_ * (w) + b_; LCD_DAT = (PX); } } \
-    else { for (int b_ = (w) - 1; b_ >= 0; b_--) for (int a_ = 0; a_ < (h); a_++) { int i = a_ * (w) + b_; LCD_DAT = (PX); } } \
-  } while (0)
-#else
-static void lcd_area(int x, int y, int w, int h) { lcd_window(x, y, w, h); }
-#define LCD_EMIT(w, h, PX) do { \
-    if (!lcd_flipped) { for (int32_t i = 0; i < (int32_t)(w) * (h); i++) LCD_DAT = (PX); } \
+    if (lcd_land) { \
+      if (!lcd_flipped) { for (int b_ = 0; b_ < (w); b_++) for (int a_ = (h) - 1; a_ >= 0; a_--) { int32_t i = (int32_t)a_ * (w) + b_; LCD_DAT = (PX); } } \
+      else { for (int b_ = (w) - 1; b_ >= 0; b_--) for (int a_ = 0; a_ < (h); a_++) { int32_t i = (int32_t)a_ * (w) + b_; LCD_DAT = (PX); } } \
+    } else if (!lcd_flipped) { for (int32_t i = 0; i < (int32_t)(w) * (h); i++) LCD_DAT = (PX); } \
     else { for (int32_t i = (int32_t)(w) * (h) - 1; i >= 0; i--) LCD_DAT = (PX); } \
   } while (0)
-#endif
 
 void fill(int x, int y, int w, int h, uint16_t c) {
   if (x < 0) { w += x; x = 0; }

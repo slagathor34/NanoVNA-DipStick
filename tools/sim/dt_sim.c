@@ -124,13 +124,11 @@ static uint32_t scratch[8020 / 4];
 #define DT_SCALE2 2             // 3: the NanoVNA-F V2's 480 x 720 (build with dt_fonts_x15.c)
 #endif
 #ifdef DT_LAND
-#define SIM_DW (533 * DT_SCALE2 / 2)    // the F V2 on its side: 799 x 480 (DT_W, DT_H in dt_gfx.h)
-#define SIM_DH (320 * DT_SCALE2 / 2)
+#define SIM_DW (533 * DT_SCALE2 / 2)    // room for either layout of the F V2 Rev.D: 480 x 798 upright, 799 x 480 on its side
 #else
 #define SIM_DW (320 * DT_SCALE2 / 2)
 #endif
-#if defined(DT_LAND)
-#elif defined(DT_FV2)
+#if defined(DT_FV2)
 #define SIM_DH (532 * DT_SCALE2 / 2)   // the F V2's taller layout (DT_H in dt_gfx.h)
 #else
 #define SIM_DH (480 * DT_SCALE2 / 2)
@@ -357,7 +355,13 @@ static void loop_once(void) {           // one pass of the firmware's main loop
 static void shot(const char *name) {
   char path[256];
   snprintf(path, sizeof path, "out/%02d_%s.ppm", ++shot_n, name);   // screenshots go to ./out
+#ifdef DT_LAND                                                      // the size of the layout in use, a row at a time
+  FILE *f = fopen(path, "wb"); fprintf(f, "P6 %d %d 255\n", DT_DW, DT_DH);
+  for (int y = 0; y < DT_DH; y++) fwrite(fb[y], 3, DT_DW, f);
+  fclose(f);
+#else
   FILE *f = fopen(path, "wb"); fprintf(f, "P6 %d %d 255\n", SIM_DW, SIM_DH); fwrite(fb, 1, sizeof fb, f); fclose(f);
+#endif
   { char gn[64]; snprintf(gn, sizeof gn, "%02d_%s", shot_n, name); golden_add(gn, fb, sizeof fb); }
 }
 static void expect(const char *what, int ok) { printf("  %s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
@@ -371,11 +375,9 @@ static void long_push(void) { q_btn = EVT_BUTTON_SINGLE_CLICK; q_release = EVT_B
 static void jog(int d)      { q_btn = d > 0 ? EVT_UP : EVT_DOWN; act(); }
 static void jog_hold(int d, int ms) { hold_mask = d > 0 ? BUTTON_UP : BUTTON_DOWN; hold_until = sim_now + ms; jog(d); hold_until = 0; }   // d > 0: down the screen (wheel signal is swapped in portrait)
 static void tap(int x, int y) {   // portrait coordinates -> landscape touch (default orientation)
-#ifdef DT_LAND
-  q_touch_x = x; q_touch_y = y; q_touch_phase = 1;   // the landscape host answers in layout coordinates
-#else
-  q_touch_x = y; q_touch_y = LCD_HEIGHT - 1 - x; q_touch_phase = 1;
-#endif
+  if (dt_land) { q_touch_x = x; q_touch_y = y; }   // in landscape the host answers in layout coordinates
+  else { q_touch_x = y; q_touch_y = LCD_HEIGHT - 1 - x; }
+  q_touch_phase = 1;
   operation_requested |= OP_TOUCH; dt_ui_input(); loop_once();
 }
 // Press the soft key with this label (by name, so a test still presses the same key when the layout changes)
@@ -387,24 +389,17 @@ static void keyl(const char *label) {
   if (x < 0) { printf("  FAIL no key \"%s\" on view %s\n", label, view_name[U.view]); fails++; return; }
   tap(x, DT_KEYS_Y + 16);
 }
-#ifdef DT_LAND
 static int sim_list_base(void) { return U.view == V_MENU || U.view == V_ADV ? DT_MENU_ROW_H : DT_LIST_ROW_H; }
-static void row(int i, int row_h) {   // the middle of row i, wherever the landscape list put it
-  int x, y, w, h; (void)row_h;
-  dt_list_cell(dt_list_len(), sim_list_base(), i, &x, &y, &w, &h);
-  tap(x + w / 2, y + h / 2);
+static void row(int i, int row_h) {
+  if (dt_land) {                      // the middle of row i, wherever the landscape list put it
+    int x, y, w, h;
+    dt_list_cell(dt_list_len(), sim_list_base(), i, &x, &y, &w, &h);
+    tap(x + w / 2, y + h / 2);
+  } else tap(160, DT_STATUS_H + i * row_h + row_h / 2);
 }
-#else
-static void row(int i, int row_h) { tap(160, DT_STATUS_H + i * row_h + row_h / 2); }
-#endif
-// What Settings > Screen says, upright and turned
-#ifdef DT_LAND
-#define SIM_SCREEN_UP "Ports left"
-#define SIM_SCREEN_TURNED "Ports right"
-#else
-#define SIM_SCREEN_UP "Ports on top"
-#define SIM_SCREEN_TURNED "Ports at bottom"
-#endif
+// What Settings > Screen says, as the run starts and after half a turn
+#define SIM_SCREEN_UP     (dt_land ? "Ports left" : "Ports on top")
+#define SIM_SCREEN_TURNED (dt_land ? "Ports right" : "Ports at bottom")
 static int list_row_h(void) {    // as build_list() lays a settings-style list out
   dt_build_model();
   return M.n_items * DT_LIST_ROW_H > DT_KEYS_Y - DT_STATUS_H ? (DT_KEYS_Y - DT_STATUS_H) / M.n_items : DT_LIST_ROW_H;
@@ -794,15 +789,28 @@ static int dt_sim_fv2(void) {
     expect("brightness steps 25, 50, 75, 100 and wraps", ok && !strcmp(M.items[S_BRIGHT].value, "25%"));
     while (config._brightness != 100) push();
     dt_go(V_SETTINGS, 0); dt_build_model(); }
-  { // Screen: ports at bottom. The picture is turned by the board code; here, that touch and keys follow.
-    // A finger on the glass is reported in the panel's own coordinates (as tap() gives them), so a
-    // target drawn at (x, y) is, with the picture turned, under the finger at (319 - x, DT_H - 1 - y).
+  { // Screen: each press is a quarter turn (ports on top, left, at the bottom, right), so the layout
+    // changes to the other one and back on the way to half a turn. The picture is turned by the board
+    // code; here, that the layout, touch and keys follow.
+    int land0 = dt_land;
     dt_go(V_SETTINGS, S_SCREEN); push(); dt_build_model();
-    expect("Screen turns to ports at bottom", (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT_ALT && !strcmp(M.items[S_SCREEN].value, SIM_SCREEN_TURNED));
+    expect("Screen: one press is a quarter turn, to the other layout", dt_land == !land0 && U.view == V_SETTINGS && U.sel == S_SCREEN &&
+           !strcmp(M.items[S_SCREEN].value, land0 ? "Ports at bottom" : "Ports left") && DT_W == (dt_land ? 533 : 320) && DT_H == (dt_land ? 320 : 532));
+    snap("fv2_settings_quarter_turn");
+    { int bad = 0;                            // in this other layout every settings row is still where a tap finds it
+      for (int i = 0; i < S_COUNT; i++) {
+        int x, y, w, h;
+        dt_list_cell(S_COUNT, DT_LIST_ROW_H, i, &x, &y, &w, &h);
+        if (dt_list_hit(S_COUNT, DT_LIST_ROW_H, x + w / 2, y + h / 2) != i || x + w > DT_W || y + h > DT_KEYS_Y) bad++;
+      }
+      expect("the other layout's rows are hit where they are drawn", bad == 0); }
+    push(); dt_build_model();
+    expect("a second press: the first layout again, half a turn round", dt_land == land0 && (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT_ALT && !strcmp(M.items[S_SCREEN].value, SIM_SCREEN_TURNED));
     int rh = list_row_h(), wrong = 0;
-#ifdef DT_LAND
-    (void)rh; (void)wrong;   // the landscape host turns the touch itself (fv2_hw_test.c): nothing differs here but the keys
-#else
+    // Upright, a finger on the glass is reported in the panel's own coordinates (as tap() gives them),
+    // so a target drawn at (x, y) is, with the picture turned, under the finger at (319 - x, DT_H - 1 - y).
+    // In landscape the host turns the touch itself (fv2_hw_test.c): nothing differs here but the keys.
+    if (!dt_land) {
 #define TURNED_TAP(x, y) tap(DT_W - 1 - (x), DT_H - 1 - (y))
     dt_go(V_SETTINGS, 0);
     TURNED_TAP(160, DT_STATUS_H + S_JOG * rh + rh / 2);
@@ -822,11 +830,11 @@ static int dt_sim_fv2(void) {
       TURNED_TAP(x, DT_H - 3);                // the last lines of the 532-line layout, past line 480
       expect("turned: the BACK key is reached at the very bottom of the layout", x >= 0 && U.view == V_SETTINGS); }
 #undef TURNED_TAP
-#endif
+    }
     dt_go(V_SETTINGS, 2); jog(1);
     expect("turned: the same key now moves the other way", U.sel == 1);
-    dt_go(V_SETTINGS, S_SCREEN); push(); dt_build_model();
-    expect("and back to ports on top", !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT);
+    dt_go(V_SETTINGS, S_SCREEN); push(); push(); dt_build_model();
+    expect("two more presses: back where it started", dt_land == land0 && !(DT_CFG_FLAGS & DT_FLAG_ROT_ALT) && rotation == DT_ROT_PORTRAIT && !strcmp(M.items[S_SCREEN].value, SIM_SCREEN_UP));
     dt_go(V_SETTINGS, 2); jog(1);
     expect("upright: that key moves down the list", U.sel == 3);
     dt_go(V_SETTINGS, 0); dt_build_model(); }
@@ -860,7 +868,7 @@ static int dt_sim_fv2(void) {
   dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
   fv2_callsign();
 #ifdef DT_LAND
-  fv2_land();
+  if (dt_land) fv2_land();
 #endif
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
@@ -869,6 +877,9 @@ static int dt_sim_fv2(void) {
 #endif
 
 int main(int argc, char **argv) {
+#ifdef DT_LAND
+  if (argc > 1 && !strcmp(argv[1], "--land")) dt_land = 1;   // the same run against the landscape layout
+#endif
 #if defined(DT_FV2)
   return dt_sim_fv2();
 #elif defined(DT_V2)

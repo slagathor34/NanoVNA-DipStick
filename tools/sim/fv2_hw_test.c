@@ -1,11 +1,12 @@
-// build: ../../NANOVNA_F_V2/dt_fonts_x15.c -DDT_HOST_TEST
+// build: ../../NANOVNA_F_V2/dt_fonts_x15.c -DDT_HOST_TEST -DDT_LAND
 // PC test of the F V2's own drawing code (NANOVNA_F_V2/hw.c) against a simulated panel.
 //   - Every pixel of a fill, a text and a block of picture data lands where lcd_to_panel() says that
 //     drawing position is on the glass, upright and turned over (Settings > Screen).
 //   - Turned over, the whole picture is the upright one on the opposite spots of the glass.
 //   - Nothing is ever written outside the panel or past the window it was sent to.
 // Written by slagathor34 with the F V2 brightness, flip and landscape work.
-// fv2_hw_land_test.c builds this same file with -DDT_LAND: the panel on its side (800 x 480 to draw on).
+// All of it runs twice: the panel upright (480 x 800 to draw on) and on its side (800 x 480), as
+// Settings > Screen sets it on Rev.D.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,31 +125,30 @@ static void scene(void) {                 // a bit of everything, including draw
   panel_commit();
 }
 
-int main(void) {
+// One whole run with the panel upright (land 0) or on its side (land 1)
+static void run(int land) {
   static uint16_t upright[PH][PW];
-#ifdef DT_LAND
-  printf("F V2 drawing code, panel on its side\n");
-#else
-  printf("F V2 drawing code, panel upright\n");
-#endif
+  lcd_land_set(land);
+  printf("F V2 drawing code, panel %s\n", land ? "on its side" : "upright");
+  outside = overrun = 0;
   memset(glass, 0xAA, sizeof glass);
   lcd_flip_set(0); scene();
-  expect("upright: nothing drawn outside the panel or past its window", !outside && !overrun);
+  expect("not turned: nothing drawn outside the panel or past its window", !outside && !overrun);
   memcpy(upright, glass, sizeof glass);
   { int n = 0; for (int y = 0; y < PH; y++) for (int x = 0; x < PW; x++) if (upright[y][x] == 0xAAAA) n++;
-    expect("upright: the scene covers every pixel", n == 0); }
+    expect("not turned: the scene covers every pixel", n == 0); }
   { int px, py, ok;      // the corners of the picture, as fixed points on the glass
-#ifdef DT_LAND
-    lcd_to_panel(0, 0, &px, &py); ok = px == PW - 1 && py == 0;
-    lcd_to_panel(LCD_W - 1, LCD_H - 1, &px, &py); ok = ok && px == 0 && py == PH - 1;
-    expect("on its side: the picture's top left is the panel's top right, its bottom right the panel's bottom left", ok && LCD_W == 800 && LCD_H == 480);
-#else
-    lcd_to_panel(0, 0, &px, &py); ok = px == 0 && py == 0;
-    lcd_to_panel(LCD_W - 1, LCD_H - 1, &px, &py); ok = ok && px == PW - 1 && py == PH - 1;
-    expect("upright: the picture is the panel, corner for corner", ok && LCD_W == 480 && LCD_H == 800);
-#endif
+    if (land) {
+      lcd_to_panel(0, 0, &px, &py); ok = px == PW - 1 && py == 0;
+      lcd_to_panel(LCD_W - 1, LCD_H - 1, &px, &py); ok = ok && px == 0 && py == PH - 1;
+      expect("on its side: the picture's top left is the panel's top right, its bottom right the panel's bottom left", ok && LCD_W == 800 && LCD_H == 480);
+    } else {
+      lcd_to_panel(0, 0, &px, &py); ok = px == 0 && py == 0;
+      lcd_to_panel(LCD_W - 1, LCD_H - 1, &px, &py); ok = ok && px == PW - 1 && py == PH - 1;
+      expect("upright: the picture is the panel, corner for corner", ok && LCD_W == 480 && LCD_H == 800);
+    }
   }
-  placed("upright");
+  placed("not turned");
   memset(glass, 0xAA, sizeof glass); scene(); memcpy(upright, glass, sizeof glass);   // (placed() drew its own letter)
 
   memset(glass, 0xAA, sizeof glass);
@@ -164,7 +164,13 @@ int main(void) {
 
   memset(glass, 0xAA, sizeof glass);
   lcd_flip_set(0); scene();
-  expect("and upright again is the first picture exactly", memcmp(glass, upright, sizeof glass) == 0 && lcd_flip_get() == 0);
+  expect("and not turned again is the first picture exactly", memcmp(glass, upright, sizeof glass) == 0 && lcd_flip_get() == 0);
+}
+
+int main(void) {
+  run(0);
+  run(1);
+  run(0);   // and upright again after being on its side: nothing of that state is left behind
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }

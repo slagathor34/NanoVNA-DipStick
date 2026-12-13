@@ -14,20 +14,24 @@
 #include <stdbool.h>
 #include "dt_fonts.h"
 
-// DT_LAND: the NanoVNA-F V2 held on its side. Its own layout, 533 x 320, drawn 799 x 480
-// (dt_screens_land.c); everything else here is the same.
+// DT_LAND (the NanoVNA-F V2 Rev.D): the layout can also be the panel on its side, 533 x 320, drawn
+// 799 x 480 (dt_screens_land.c), chosen while running by dt_land (Settings > Screen). On every other
+// model the layout is upright and its size is fixed here.
 #ifdef DT_LAND
-#define DT_W 533
-#define DT_H 320
+extern uint8_t dt_land;                       // 1: the landscape layout
+#define DT_PL(portrait, land) (dt_land ? (land) : (portrait))
 #else
-#define DT_W 320
+#define dt_land 0
+#define DT_PL(portrait, land) (portrait)
 #endif
-#if defined(DT_LAND)
-#elif defined(DT_FV2)
-#define DT_H 532                              // the F V2's 800 lines at one and a half: all but two of them used
+#define DT_W DT_PL(320, 533)
+#ifdef DT_FV2
+#define DT_H DT_PL(532, 320)                  // upright, the F V2's 800 lines at one and a half: all but two of them used
 #else
 #define DT_H 480
 #endif
+#define DT_W_MAX 533                          // the widest and tallest a layout can be, for buffers
+#define DT_H_MAX 532
 
 // The screens are laid out on a 320 x 480 grid. A denser panel draws the same layout with
 // more real pixels: DT_SCALE2 is real pixels per layout pixel, times two.

@@ -78,12 +78,7 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
 enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
 #define DT_VERSION "DT-1.16"      // shown on the About screen (H4 and V2 builds)
-#ifdef DT_LAND
-#define DT_LAND_TAG "H"                // the landscape ("horizontal") build of the same version
-#else
-#define DT_LAND_TAG ""
-#endif
-#define DT_FV2_VERSION "V0.17-L2" DT_LAND_TAG // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
+#define DT_FV2_VERSION "V0.17-L2R" // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -689,10 +684,11 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_LIST; M.title = "SETTINGS";
     M.items[S_THEME].label = "Theme";               M.items[S_THEME].value = dt_themes[M.theme].name;
     M.items[S_BRIGHT].label = "Brightness";         M.items[S_BRIGHT].value = bright;
-#if defined(DT_LAND)
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports right" : "Ports left";
-#elif defined(DT_FV2_REVD)
-    M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports at bottom" : "Ports on top";
+#if defined(DT_FV2_REVD)
+    // Four ways round: upright or on its side (dt_land), each either way up (the flag)
+    M.items[S_SCREEN].label = "Screen";
+    M.items[S_SCREEN].value = dt_land ? ((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports right" : "Ports left")
+                                      : ((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Ports at bottom" : "Ports on top");
 #elif defined(DT_V2)
     // The SAA-2N's panel sits the other way round from the H4's: its upright
     // view is the alternative rotation, which the V2 host sets as its default
@@ -1772,7 +1768,17 @@ static void dt_select(void) {
                      lcd_setBrightness(config._brightness);
 #endif
                      break;
+#ifdef DT_LAND
+      case S_SCREEN: {   // a quarter turn each press: ports on top, left, at the bottom, right
+        int turn = ((dt_land ? 1 : 0) | ((DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? 2 : 0)) + 1;
+        dt_land = turn & 1;
+        DT_CFG_FLAGS = (uint8_t)((DT_CFG_FLAGS & ~DT_FLAG_ROT_ALT) | ((turn & 2) ? DT_FLAG_ROT_ALT : 0));
+        dt_apply_rotation();
+        break;
+      }
+#else
       case S_SCREEN: DT_CFG_FLAGS ^= DT_FLAG_ROT_ALT; dt_apply_rotation(); break;
+#endif
       case S_JOG:    DT_CFG_FLAGS ^= DT_FLAG_JOG_REV; break;
       case S_TOUCH:  dt_touch_calibrate(); break;
       case S_REF:    DT_CFG_FLAGS ^= DT_FLAG_Z75; break;
@@ -2018,7 +2024,7 @@ static void dt_key(int k) {
 // Landscape touch coordinates (from the touch calibration) to portrait screen coordinates
 static void dt_touch_to_portrait(int lx, int ly, int *x, int *y) {
 #ifdef DT_LAND
-  *x = lx; *y = ly; return;    // the landscape host answers in layout coordinates, turned and all
+  if (dt_land) { *x = lx; *y = ly; return; }   // in landscape the host answers in layout coordinates, turned and all
 #endif
   if (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) { *x = ly; *y = DT_H - 1 - lx; }   // the layout's own height: 480, or 532 on the F V2
   else                                { *x = LCD_HEIGHT - 1 - ly; *y = lx; }
