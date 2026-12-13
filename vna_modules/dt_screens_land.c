@@ -61,18 +61,27 @@ static void l_sel(int x, int y, int w, int h, dt_color_t bar) {
   dt_rect(x + 4, y + h - 3, 8, 2, bar);
 }
 // Label on the left, value on the right, inside the column that starts at x0 and is w wide
+// A value too long to clear its label ("1250 ohm -88.5 deg Q 150.2") is drawn in the small font.
 static void l_row(int x0, int w, int y, int h, const char *label, const char *value, dt_color_t vc) {
   dt_text(x0 + LPAD, y + (h - dt_font_body.height) / 2, &dt_font_body, T->muted, DT_LEFT, label);
-  if (value) dt_text(x0 + w - 10, y + (h - dt_font_body.height) / 2, &dt_font_body, vc, DT_RIGHT, value);
+  if (value) {
+    int room = w - LPAD - 10 - 10 - dt_text_width(&dt_font_body, label);
+    const dt_font_t *f = dt_text_width(&dt_font_body, value) <= room ? &dt_font_body : &dt_font_small;
+    dt_text(x0 + w - 10, y + (h - f->height) / 2, f, vc, DT_RIGHT, value);
+  }
   dt_hline(x0 + 8, y + h - 1, w - 16, 1, T->rule);
 }
 static void l_divider(void) { dt_vline(CW, CY0 + 6, CY1 - CY0 - 12, 1, T->rule); }
 
-// The badge: the call sign up to its first space (eight characters at most), or "DT"
+// The badge: the call sign up to its first space (eight characters at most), in capitals, or "DT"
 static const char *l_badge(void) {
   char b[9];
   int n = 0;
-  if (dt_land_call) while (n < 8 && dt_land_call[n] && dt_land_call[n] != ' ') { b[n] = dt_land_call[n]; n++; }
+  // In capitals: the badge's bold font has no small letters, and a call sign is written that way
+  if (dt_land_call) while (n < 8 && dt_land_call[n] && dt_land_call[n] != ' ') {
+    char c = dt_land_call[n];
+    b[n++] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+  }
   if (!n) return "DT";
   b[n] = 0;
   return dt_strdup(b);
@@ -168,9 +177,31 @@ int dt_list_hit(int n, int base_h, int x, int y) {
   return -1;
 }
 
+// Room for row i's label, between its number and its value. *stars: the rating fits as well.
+static int list_room(const dt_model_t *m, int i, int w, bool *stars) {
+  const dt_item_t *it = &m->items[i];
+  int room = w - (LPAD + 2) - (m->numbered ? 22 : 0) - 10 - (i == m->sel ? 16 : 0);
+  if (it->value) room -= dt_text_width(&dt_font_small, it->value) + 10;
+  // The rating only where the smallest label still fits beside it ("#10  ADS-B 1090" does not)
+  *stars = it->value && it->stars && dt_text_width(&dt_font_small, it->label) <= room - (5 * 12 + 6);
+  if (*stars) room -= 5 * 12 + 6;
+  return room;
+}
+
 static void build_list(const dt_model_t *m, int row_h) {
   char num[4];
   int n = m->n_items, bottom = CY0;
+  // One font for every label of the list: the largest that the tightest row has room for
+  // (never the bold body font: it only has the capitals the key labels need)
+  static const dt_font_t *const fonts[3] = {&dt_font_big, &dt_font_body, &dt_font_small};
+  int level = 0;
+  for (int i = 0; i < n; i++) {
+    int x, y, w, h; bool st;
+    dt_list_cell(n, row_h, i, &x, &y, &w, &h);
+    int room = list_room(m, i, w, &st);
+    while (level < 2 && dt_text_width(fonts[level], m->items[i].label) > room) level++;
+  }
+  const dt_font_t *f = fonts[level];
   for (int i = 0; i < n; i++) {
     int x, y, w, h;
     dt_list_cell(n, row_h, i, &x, &y, &w, &h);
@@ -188,16 +219,13 @@ static void build_list(const dt_model_t *m, int row_h) {
     }
     int r = x + w - 10;
     if (sel) { tri_right(r - 4, y + h / 2, 6, T->accent_text); r -= 16; }
-    int vw = 0;
     if (it->value) {
+      bool st;
+      list_room(m, i, w, &st);
       dt_color_t vc = it->value_good ? T->good : it->value_warn ? T->warn : (sel ? T->accent_text : T->muted);
       dt_text(r, y + (h - dt_font_small.height) / 2, &dt_font_small, vc, DT_RIGHT, it->value);
-      vw = dt_text_width(&dt_font_small, it->value) + 10;
-      if (it->stars) { rating(r - vw, y + (h - 9) / 2, 9, it->stars); vw += 5 * 12 + 6; }
+      if (st) rating(r - dt_text_width(&dt_font_small, it->value) - 10, y + (h - 9) / 2, 9, it->stars);
     }
-    // The big font when the label fits beside its value, the body font when it does not
-    // (not the bold body font: it only has the capitals the key labels need)
-    const dt_font_t *f = dt_text_width(&dt_font_big, it->label) <= r - vw - tx ? &dt_font_big : &dt_font_body;
     dt_text(tx, y + (h - f->height) / 2, f, sel ? T->accent_text : T->text, DT_LEFT, it->label);
   }
   if (n > 6) dt_vline(CW, CY0 + 6, bottom - CY0 - 12, 1, T->rule);
@@ -267,7 +295,7 @@ static char *l_fmt_z(char *p, float r, float x) {
 }
 
 static void build_check(const dt_model_t *m) {
-  char b1[32], b2[32];
+  char b1[40], b2[40];   // the longest: "dip is 3000.00 MHz above target", 31 characters
   int y = CY0, h = DT_HERO_H;
   bool ok = (m->flags & DTM_VALID) && !(m->flags & DTM_OPEN);
   l_hero(0, y, CW, h);
@@ -875,7 +903,7 @@ static void build_chart(const dt_model_t *m) {
     }
   } else
     dt_text(LPAD, y + 30, &dt_font_body, T->para, DT_LEFT, "Sweeping...");
-  if (m->note) wrap(LPAD, CY1 - 34, pw - 2 * LPAD, &dt_font_small, T->muted, m->note, 14);
+  if (m->note) wrap(LPAD, CY1 - 42, pw - 2 * LPAD, &dt_font_small, T->muted, m->note, 14);   // clear of the corner bracket
   switch (m->chart) {
     case DT_CHART_SMITH: build_smith(m); break;
     case DT_CHART_RX:    build_rx_chart(m); break;
@@ -914,7 +942,7 @@ static void build_coax_sheet(const dt_model_t *m) {
   dt_text(CXB_X + CXB_W - 14, CXB_Y + (CXB_HEAD - dt_font_small.height) / 2 + 1, &dt_font_small, T->muted, DT_RIGHT, "VF");
   dt_hline(CXB_X + 1, CXB_Y + CXB_HEAD - 1, CXB_W - 2, 1, T->rule);
   dt_vline(CXB_X + cw, CXB_Y + CXB_HEAD + 4, rh * rows - 8, 1, T->rule);
-  const dt_font_t *nf = rh >= dt_font_big.height + 2 ? &dt_font_big : &dt_font_bodyb;
+  const dt_font_t *nf = rh >= dt_font_big.height + 2 ? &dt_font_big : &dt_font_body;
   for (int i = 0; i < n; i++) {
     int x = CXB_X + (i / rows) * cw, y = CXB_Y + CXB_HEAD + (i % rows) * rh;
     bool sel = (i == m->coax_sel);
@@ -1005,7 +1033,7 @@ static void build_cable(const dt_model_t *m) {
   if (m->cab_busy) dt_text(LPAD + 2, y + 36, &dt_font_big, T->accent_text, DT_LEFT, "Measuring...");
   else if (ok && !alias) {
     float v = m->cab_feet ? m->cab_len * 3.28084f : m->cab_len;
-    dt_fmt_fixed(b1, v, v < 10 ? 2 : 1);
+    dt_fmt_fixed(b1, v, v < 10 ? 2 : v < 100 ? 1 : 0);   // three figures at most: a fourth would run under OPEN END
     int w = dt_text_width(&dt_font_huge, b1);
     dt_text(LPAD - 2, y + 2, &dt_font_huge, T->strong, DT_LEFT, dt_strdup(b1));
     dt_text(LPAD + w + 4, y + 46, &dt_font_big, T->text, DT_LEFT, m->cab_feet ? "ft" : "m");
@@ -1153,10 +1181,12 @@ static void build_coaxt(const dt_model_t *m) {
   l_divider();
   if (m->cx_step == 0) {
     dt_text(LPAD + 2, y + 7, &dt_font_small, T->muted, DT_LEFT, "REAL LENGTH (OPTIONAL)");
-    if (m->cx_len) {
-      int w = dt_text_width(&dt_font_huge, m->cx_len);
-      dt_text(LPAD - 2, y + 2, &dt_font_huge, T->strong, DT_LEFT, m->cx_len);
-      dt_text(LPAD + w + 4, y + 46, &dt_font_big, T->text, DT_LEFT, m->cx_unit);
+    if (m->cx_len) {                                   // "100.0" and longer: the title font, to stay inside the panel
+      bool wide = dt_text_width(&dt_font_huge, m->cx_len) > CW - 70;
+      const dt_font_t *f = wide ? &dt_font_title : &dt_font_huge;
+      int w = dt_text_width(f, m->cx_len);
+      dt_text(wide ? LPAD + 2 : LPAD - 2, wide ? y + 34 : y + 2, f, T->strong, DT_LEFT, m->cx_len);
+      dt_text(LPAD + w + 6, y + 46, &dt_font_big, T->text, DT_LEFT, m->cx_unit);
     } else dt_text(LPAD + 2, y + 38, &dt_font_big, T->muted, DT_LEFT, "Not given");
     y += h;
     l_row(0, CW, y, DT_CHECK_ROW_H, "STEP", m->cx_stepv, T->accent_text);

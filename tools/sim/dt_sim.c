@@ -517,6 +517,121 @@ static void cs_shot(const char *txt, const char *name) {
   cs_file(txt, strlen(txt)); callsign_read(cs_disk_read, cs_sec);
   dt_go(V_MENU, M_CHECK); snap(name);
 }
+#ifdef DT_LAND
+// What only the landscape layout has: lists in two columns, touch geometry of its own (the rows are
+// in the left column only, the keypads and the chart in the right one), and the call sign badge.
+static void fv2_land(void) {
+  printf("Landscape layout\n");
+  { int bad = 0;
+    for (int n = 1; n <= DT_LIST_MAX; n++) for (int i = 0; i < n; i++) {
+      int x, y, w, h;
+      dt_list_cell(n, DT_LIST_ROW_H, i, &x, &y, &w, &h);
+      if (dt_list_hit(n, DT_LIST_ROW_H, x + w / 2, y + h / 2) != i || dt_list_hit(n, DT_LIST_ROW_H, x, y) != i ||
+          dt_list_hit(n, DT_LIST_ROW_H, x + w - 1, y + h - 1) != i) bad++;
+      if (x < 0 || x + w > DT_W || y < DT_STATUS_H || y + h > DT_KEYS_Y || h < 36) bad++;   // on the screen, and tall enough to tap
+    }
+    expect("every row of every list length, 1 to 12, is hit where it is drawn, clear of the status bar and the keys", bad == 0);
+    expect("beside a one-column list, and under a short one, is no row",
+           dt_list_hit(3, DT_LIST_ROW_H, DT_COL_W + 60, DT_STATUS_H + 20) == -1 && dt_list_hit(3, DT_LIST_ROW_H, 60, DT_KEYS_Y - 3) == -1);
+    expect("seven rows and more are two columns", dt_list_hit(7, DT_LIST_ROW_H, DT_COL_W + 60, DT_STATUS_H + 20) == 4 && dt_list_hit(6, DT_LIST_ROW_H, DT_COL_W + 60, DT_STATUS_H + 20) == -1); }
+
+  { // the badge: the call sign in capitals whatever the file's case, "DT" without one
+    static uint8_t bar[3][DT_PX(DT_STATUS_H)][SIM_DW][3];
+    static const char *const own[3] = {"N0CALL at home", "n0call at home", ""};
+    for (int k = 0; k < 3; k++) { strcpy(dt_owner, own[k]); dt_go(V_SETTINGS, 0); dt_build_model(); dt_render(); memcpy(bar[k], fb, sizeof bar[k]); }
+    expect("a call sign in small letters makes the same badge as one in capitals", !memcmp(bar[0], bar[1], sizeof bar[0]));
+    expect("and it is not the badge without a call sign", memcmp(bar[0], bar[2], sizeof bar[0]) != 0);
+    dt_owner[0] = 0; }
+
+  attached = PART_ANTENNA; dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once();
+  tap(DT_COL_W + 80, DT_CHECK_TARGET_Y + 6); expect("Antenna Check: the graph beside TARGET is not TARGET", U.view == V_CHECK);
+  tap(80, DT_CHECK_TARGET_Y + 6); expect("a tap on TARGET opens the keypad", U.view == V_KEYPAD);
+  dt_go(V_CHECK, 0); loop_once(); dt_build_model();
+  { const char *m0 = M.mode; tap(80, DT_CHECK_MODE_Y + 6); dt_build_model();
+    expect("a tap on MODE steps the mode", U.view == V_CHECK && M.mode && m0 && strcmp(M.mode, m0) != 0);
+    while (M.mode && strcmp(M.mode, m0)) { tap(80, DT_CHECK_MODE_Y + 6); dt_build_model(); } }
+  tap(DT_COL_W + 80, DT_STATUS_H + 20); expect("the hint beside the SWR is not the SWR", U.view == V_CHECK);
+  tap(80, DT_STATUS_H + 20); expect("a tap on the SWR opens the menu", U.view == V_MENU);
+
+  dt_go(V_TUNE, 0); loop_once();
+  tap(DT_COL_W + 80, DT_STATUS_H + DT_HERO_H + 6); expect("Tune: the meter beside FREQUENCY is not FREQUENCY", U.view == V_TUNE);
+  tap(80, DT_STATUS_H + DT_HERO_H + 6); expect("a tap on FREQUENCY opens the keypad", U.view == V_KEYPAD);
+  { unsigned seen = 0; int left = 0;      // every key of the frequency keypad can be reached, all of them in the right column
+    static const char keys[] = "123456789.0<";
+    for (int y = DT_STATUS_H; y < DT_KEYS_Y; y += 6) for (int x = 0; x < DT_W; x += 6) {
+      char c = dt_kp_key_at(x, y);
+      if (!c) continue;
+      if (x <= DT_COL_W) left++;
+      seen |= 1u << (strchr(keys, c) - keys);
+    }
+    expect("the frequency keypad has its twelve keys, in the right column", seen == 0xFFF && !left); }
+  snap("land_keypad");
+
+  dt_go(V_CABLE, 0); loop_once();
+  tap(DT_COL_W + 80, DT_CABLE_COAX_Y + 6); expect("Cable Check: the text beside COAX is not COAX", !U.cab_pick);
+  tap(80, DT_CABLE_COAX_Y + 6); expect("a tap on COAX opens the list of cables", U.view == V_CABLE && U.cab_pick);
+  snap("land_coax_sheet");
+  { int n = M.coax_n, hx[DT_COAX_LIST_MAX], hy[DT_COAX_LIST_MAX], found = 0;
+    for (int i = 0; i < DT_COAX_LIST_MAX; i++) hx[i] = -1;
+    for (int y = DT_STATUS_H; y < DT_KEYS_Y; y += 4) for (int x = 0; x < DT_W; x += 4) {
+      int i = dt_coax_hit(&M, x, y);
+      if (i >= 0 && i < DT_COAX_LIST_MAX && hx[i] < 0) { hx[i] = x + 6; hy[i] = y + 6; found++; }
+    }
+    expect("every cable in the list can be tapped", n > 6 && found == n);
+    expect("the heading of the list is not a cable, and the keys are outside it", dt_coax_hit(&M, 40, DT_STATUS_H + 12) == -1 && dt_coax_hit(&M, 40, DT_KEYS_Y + 10) == -2);
+    int pick = n - 1;                      // the last one: bottom of the second column
+    tap(hx[pick], hy[pick]); dt_build_model();
+    expect("a tap on a cable chooses that cable", !U.cab_pick && !strcmp(M.cab_coax, M.coax_name[pick])); }
+  keyl("COAX"); keyl("CUSTOM"); expect("CUSTOM opens the velocity factor keypad", U.vf_edit);
+  snap("land_vf_keypad");
+  { unsigned seen = 0; int left = 0;
+    for (int y = DT_STATUS_H; y < DT_KEYS_Y; y += 6) for (int x = 0; x < DT_W; x += 6) {
+      int k = dt_vf_key_at(x, y);
+      if (k < 0) continue;
+      if (x <= DT_COL_W || k > 11) left++;
+      seen |= 1u << k;
+    }
+    expect("the velocity factor keypad has its twelve keys, in the right column", seen == 0xFFF && !left); }
+  keyl("CANCEL");
+
+  dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once(); dt_chart_open(DT_CHART_SWR); loop_once(); dt_build_model();
+  expect("SWR chart: its left and right edges are the first and last points, the marker panel is not the chart",
+         M.chart_n > 2 && dt_chart_hit(&M, DT_CHART_PX, DT_CHART_PY + 20) == 0 &&
+         dt_chart_hit(&M, DT_CHART_PX + DT_CHART_PW - 1, DT_CHART_PY + 20) == M.chart_n - 1 && dt_chart_hit(&M, 60, DT_CHART_PY + 20) == -1);
+  { int want = M.chart_n / 2; tap(DT_CHART_PX + want * (DT_CHART_PW - 1) / (M.chart_n - 1) + 1, DT_CHART_PY + 40);
+    expect("a tap on the chart puts the marker there", U.mk == want); }
+
+  // States the walk above does not pass through. The model is filled in by hand and drawn as it is
+  // (dt_render would build it again from the simulator's state): each must fit the display list, and
+  // each is saved as a screenshot to look at.
+#define LAND_DRAW(name) do { dt_screen_build(&M); dt_gfx_render(0, DT_H, spi_buffer, SPI_BUFFER_SIZE, dt_flush); \
+                             expect(name, !dt_gfx_overflow()); shot(name); } while (0)
+  dt_go(V_CHECK, 0); loop_once(); dt_render();
+  { dt_model_t k = M;
+    M.flags |= DTM_OPEN; LAND_DRAW("land_check_no_load");
+    M = k; M.uncal = 1; M.t_swr = 12; M.swr = 12; M.flags |= DTM_DIP_ABOVE; LAND_DRAW("land_check_uncal_hi");
+    M = k; M.target = 2999990000u; M.f_dip = 1234560000u; M.f0 = 1000000000u; M.f1 = 3000000000u; M.band = "23cm"; LAND_DRAW("land_check_ghz_far_dip");
+    M = k; }
+  dt_go(V_TUNE, 0); loop_once(); dt_render();
+  { dt_model_t k = M;
+    M.swr = 2.71f; M.r = 1250; M.x = -1885.5f; M.tune_f = 1296100000u; M.tune_best = 1.31f; M.stars = 1; LAND_DRAW("land_tune_long_values");
+    M = k; }
+  dt_go(V_CABLE, 0); loop_once(); dt_render();
+  { dt_model_t k = M;
+    M.cab_flags = 0x01; M.cab_busy = 0; M.cab_feet = 1; M.cab_len = 100.0f; M.coax_open = 0; M.vf_edit = 0; LAND_DRAW("land_cable_100m");
+    M = k; }
+  dt_go(V_SETTINGS, 0); dt_render();
+  { dt_model_t k = M;         // a list like Saved Results at its longest: ten rows, long names, values and ratings
+    static const char *const lab[10] = {"#1  20m", "#2  ADS-B 1090", "#3  GMRS/FRS", "#4  LoRa 915", "#5  1.25m", "#6  160m", "#7  70cm", "#8  ADS-B 978", "#9  Airband", "#10  ADS-B 1090"};
+    M.title = "SAVED RESULTS"; M.n_items = 10; M.sel = 9; M.numbered = 0; M.note = NULL;
+    for (int i = 0; i < 10; i++) { M.items[i] = (dt_item_t){lab[i], "1.20 " MDOT " 1090.00", 1, 0, 5}; }
+    LAND_DRAW("land_list_long_labels");
+    M = k; }
+#undef LAND_DRAW
+  dt_go(V_MENU, M_CHECK);
+}
+#endif
+
 static void fv2_callsign(void) {
   static const char ex[] = "N0CALL Alexander Example alex@example.com", fifty[] = "12345678901234567890123456789012345678901234567890!";
   printf("callsign.txt\n");
@@ -744,6 +859,9 @@ static int dt_sim_fv2(void) {
   snap("fv2_about");
   dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
   fv2_callsign();
+#ifdef DT_LAND
+  fv2_land();
+#endif
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
