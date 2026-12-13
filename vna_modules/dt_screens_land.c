@@ -182,9 +182,11 @@ int dt_list_hit(int n, int base_h, int x, int y) {
 }
 
 // Room for row i's label, between its number and its value. *stars: the rating fits as well.
+// The selected row's arrow is allowed for on every row, so the list's font does not change as the
+// selection moves over its tightest row.
 static int list_room(const dt_model_t *m, int i, int w, bool *stars) {
   const dt_item_t *it = &m->items[i];
-  int room = w - (LPAD + 2) - (m->numbered ? 22 : 0) - 10 - (i == m->sel ? 16 : 0);
+  int room = w - (LPAD + 2) - (m->numbered ? 22 : 0) - 10 - 16;
   if (it->value) room -= dt_text_width(&dt_font_small, it->value) + 10;
   // The rating only where the smallest label still fits beside it ("#10  ADS-B 1090" does not)
   *stars = it->value && it->stars && dt_text_width(&dt_font_small, it->label) <= room - (5 * 12 + 6);

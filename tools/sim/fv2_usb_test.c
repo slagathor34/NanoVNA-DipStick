@@ -51,6 +51,8 @@ static void sim_wr(unsigned off, unsigned v) {
 
 // ---- the PC ----
 static int host_addr, tog_in[3], tog_out[3], tog_err;
+static int lazy;   // 1: the firmware does not get to look at the bus after each packet (it was busy measuring)
+#define SERVE() do { if (!lazy) for (int i_ = 0; i_ < 4; i_++) usb_poll(); } while (0)
 enum { H_NAK = -1, H_STALL = -2, H_GONE = -3 };
 static int listening(void) { return (reg[0x4C / 4] & 0x80) && (reg[0x4C / 4] & 0x7F) == host_addr; }
 static void done(unsigned ep, int rx) { reg[ep] |= rx ? 0x8000 : 0x0080; reg[0x44 / 4] = (uint16_t)((reg[0x44 / 4] & ~0x1Fu) | 0x8000 | ep | (rx ? 0x10 : 0)); }
@@ -65,10 +67,12 @@ static void host_setup(const uint8_t *s) {
   unsigned a = pma[(8 * 0 + 4) / 2];
   for (int i = 0; i < 8; i += 2) pma[(a + i) / 2] = (uint16_t)(s[i] | s[i + 1] << 8);
   pma[(8 * 0 + 6) / 2] = (uint16_t)((pma[(8 * 0 + 6) / 2] & 0xFC00) | 8);
-  reg[0] = (uint16_t)((reg[0] & 0x070F) | 0x0800 | 0x2000 | 0x0020 | 0x4000 | 0x0040);   // a set-up packet: both ways NAK, both toggles 1
+  // A set-up packet is always taken: both ways then answer NAK, both toggles are 1. A "sent" flag
+  // the firmware has not looked at yet stays as it is.
+  reg[0] = (uint16_t)((reg[0] & 0x078F) | 0x0800 | 0x2000 | 0x0020 | 0x4000 | 0x0040);
   done(0, 1);
   tog_in[0] = tog_out[0] = 1;
-  for (int i = 0; i < 4; i++) usb_poll();
+  SERVE();
 }
 // The PC asks endpoint ep for a packet. Returns its length, or H_NAK / H_STALL.
 static int host_in(unsigned ep, uint8_t *buf) {
@@ -83,7 +87,7 @@ static int host_in(unsigned ep, uint8_t *buf) {
   reg[ep] ^= 0x0040;                               // the toggle moves on
   reg[ep] = (uint16_t)((reg[ep] & ~0x0030u) | 0x0020);   // and the endpoint says NAK until the firmware has another
   done(ep, 0);
-  for (int i = 0; i < 4; i++) usb_poll();
+  SERVE();
   return (int)n;
 }
 // The PC sends a packet to endpoint ep. Returns n, or H_NAK / H_STALL.
@@ -100,7 +104,7 @@ static int host_out(unsigned ep, const uint8_t *d, unsigned n) {
   reg[ep] ^= 0x4000;
   reg[ep] = (uint16_t)((reg[ep] & ~0x3800u) | 0x2000);   // NAK until the firmware is ready again; and this was not a set-up packet
   done(ep, 1);
-  for (int i = 0; i < 4; i++) usb_poll();
+  SERVE();
   return (int)n;
 }
 // A whole request that reads from the device. Returns the bytes received, or H_STALL.
@@ -196,6 +200,51 @@ int main(void) {
   expect("a request nobody knows is refused", ctrl_out(0x21, 0x77, 0, 0, NULL, 0) == H_STALL && ctrl_out(0x40, 1, 0, 0, NULL, 0) == H_STALL);
   expect("the notification endpoint never has anything", host_in(2, b) == H_NAK);
 
+  printf("requests that arrive before the last one was looked at\n");
+  { // The firmware only looks at the bus every few milliseconds. A PC may read the first packet of an
+    // answer, give up on the rest and ask something else, all in between two looks.
+    uint8_t s1[8] = {0x80, 6, 0x00, 0x02, 0, 0, 67, 0}, s2[8] = {0x80, 6, 0x00, 0x01, 0, 0, 18, 0};
+    host_setup(s1);
+    lazy = 1;
+    int n1 = host_in(0, b);                          // first 64 bytes of the configuration
+    host_setup(s2);                                  // "never mind: the device descriptor, please"
+    lazy = 0;
+    for (int i = 0; i < 4; i++) usb_poll();
+    int n2 = host_in(0, b);
+    expect("a new request cuts an unfinished answer short and gets its own answer, whole",
+           n1 == 64 && n2 == 18 && b[0] == 18 && b[1] == 1 && b[8] == 0x83 && host_in(0, b + 32) == H_NAK);
+    tog_out[0] = 1; host_out(0, (const uint8_t *)"", 0); }
+  { // The same with a change of address as the second request: the old "sent" flag must not make the
+    // new address take effect before the PC has had its acknowledgement at the old one.
+    uint8_t s1[8] = {0x80, 6, 0x00, 0x01, 0, 0, 8, 0}, s2[8] = {0x00, 5, 9, 0, 0, 0, 0, 0};
+    host_setup(s1);
+    lazy = 1;
+    host_in(0, b);                                   // the 8 bytes; its "sent" flag is left unseen
+    host_setup(s2);
+    lazy = 0;
+    for (int i = 0; i < 4; i++) usb_poll();
+    int before = reg[0x4C / 4] & 0x7F;
+    tog_in[0] = 1;
+    int ack = host_in(0, b);
+    expect("a new address still waits for its own acknowledgement", before == 7 && ack == 0 && (reg[0x4C / 4] & 0x7F) == 9);
+    host_addr = 9; }
+  { // And a request straight after a change of address, before the firmware saw that it was acknowledged
+    uint8_t s1[8] = {0x00, 5, 7, 0, 0, 0, 0, 0}, s2[8] = {0x80, 6, 0x00, 0x01, 0, 0, 18, 0};
+    host_setup(s1);
+    lazy = 1;
+    tog_in[0] = 1; host_in(0, b);                    // acknowledged at 9; the firmware has not looked yet
+    lazy = 0;
+    usb_poll();
+    expect("an acknowledged address is taken up at the next look", (reg[0x4C / 4] & 0x7F) == 7);
+    host_addr = 7;
+    host_setup(s2);
+    expect("and the PC is answered there", host_in(0, b) == 18);
+    tog_out[0] = 1; host_out(0, (const uint8_t *)"", 0); }
+  { static const uint8_t five[5] = {1, 2, 3, 4, 5};
+    expect("a request with data we do not take is refused at its data, not swallowed", ctrl_out(0x21, 0x20, 0, 0, five, 5) == H_STALL && ctrl_out(0x00, 7, 0x0100, 0, five, 5) == H_STALL);
+    expect("the line settings are untouched by it", ctrl_in(0xA1, 0x21, 0, 0, 7, b) == 7 && b[0] == 0x80 && b[1] == 0x25); }
+  expect("a configuration we do not have is refused; the port stays", ctrl_out(0x00, 9, 2, 0, NULL, 0) == H_STALL && usb_connected());
+
   printf("data\n");
   expect("nothing to read at first", usb_read() == -1);
   expect("the PC sends a line", host_out(1, (const uint8_t *)"help\r", 5) == 5);
@@ -237,6 +286,23 @@ int main(void) {
   usb_write(pat, 30); usb_flush();
   expect("flush returns although the PC has not read yet", 1);
   drain(b, sizeof b, &pk, &last);
+
+  printf("the PC starts an endpoint again, and takes the configuration away\n");
+  usb_write(pat, 10); drain(b, sizeof b, &pk, &last);          // one packet each way: both toggles now at DATA1
+  host_out(1, pat, 3); while (usb_read() >= 0) {}
+  expect("(the toggles are at DATA1 now)", tog_in[1] == 1 && tog_out[1] == 1);
+  expect("clearing a halt on the two data endpoints is accepted", ctrl_out(0x02, 1, 0, 0x81, NULL, 0) == 0 && ctrl_out(0x02, 1, 0, 0x01, NULL, 0) == 0);
+  tog_in[1] = tog_out[1] = 0;                                    // the PC starts both again at DATA0
+  { int e0 = tog_err;
+    usb_write("abc", 3);
+    int n = drain(b, sizeof b, &pk, &last);
+    int o = host_out(1, (const uint8_t *)"xyz", 3);
+    expect("and so does the unit: data goes both ways with the toggles the PC expects", n == 3 && !memcmp(b, "abc", 3) && o == 3 && usb_read() == 'x' && usb_read() == 'y' && usb_read() == 'z' && tog_err == e0); }
+  expect("configuration 0: no port any more, the data endpoint takes nothing", ctrl_out(0x00, 9, 0, 0, NULL, 0) == 0 && !usb_connected() && host_out(1, pat, 4) == H_NAK && host_in(1, b) == H_NAK);
+  expect("configuration 1 again: it is back", ctrl_out(0x00, 9, 1, 0, NULL, 0) == 0 && usb_connected());
+  tog_in[1] = tog_out[1] = 0;
+  usb_write("ch> ", 4);
+  expect("and works", drain(b, sizeof b, &pk, &last) == 4 && !memcmp(b, "ch> ", 4) && host_out(1, (const uint8_t *)"q", 1) == 1 && usb_read() == 'q');
 
   printf("unplugged and plugged in again\n");
   usb_write(pat, 300); host_out(1, pat, 10);

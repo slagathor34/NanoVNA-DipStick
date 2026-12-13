@@ -754,7 +754,7 @@ static void dt_build_model(void) {
   case V_CALL:
     M.screen = DT_SCR_TEXT; M.title = "CALL SIGN";
     M.tx_text = U.call; M.tx_keys = dt_call_keys; M.tx_key = U.call_key; M.tx_max = DT_CALL_MAX;
-    M.note = "Shown on the main menu and, on its side, at the top left. CLEAR and SAVE to remove it.";
+    M.note = "CLEAR, then SAVE, removes it";
     dt_set_keys("CANCEL", "CLEAR", "SAVE", NULL);
     break;
 #endif
@@ -887,6 +887,7 @@ static void dt_build_model(void) {
         }
         if (!U.mk_set) { U.mk = best; M.mk = best; }   // until moved, the marker is on the highest gain
         M.s21_db = M.ca[M.mk]; M.s21_ph = M.cb[M.mk];
+        M.mk_f = getFrequency(M.mk * (sweep_points - 1) / (n - 1));   // (the lines above put it on the SWR dip)
       }
       M.note = M.s21_norm ? "Zeroed: 0 dB is the cable you joined the ports with."
                           : "Raw. Join the ports with a cable, then press ZERO.";

@@ -55,11 +55,18 @@
 
 uint32_t cpu_hz = 8000000;
 
+#if defined(DT_FV2_REVD) && !defined(DT_HOST_TEST)
+#include "usb.h"
+#define USB_SERVE() usb_poll()        /* Rev.D: the USB port has no interrupt and is served from every wait */
+#else
+#define USB_SERVE() ((void)0)
+#endif
 void delay_ms(uint32_t ms) {
   while (ms--) {                      /* SysTick wraps once per millisecond; poll its flag */
     SYST_CVR = 0;
     while (!(SYST_CSR & (1u << 16))) {}
     IWDG_KR = 0xAAAA;                 /* feed the watchdog in case the bootloader started it */
+    USB_SERVE();                      /* (it never waits or calls back into here) */
   }
 }
 
@@ -586,6 +593,7 @@ static int fl_wait(void) {
   spin(40);               /* the busy flag may come up late */
 #endif
   for (uint32_t n = 0; n < 4000000u; n++) {
+    if ((n & 0x3FF) == 0x3FF) USB_SERVE();   /* an erase takes tens of milliseconds: the USB port is not left alone that long */
     uint32_t st = FL_STS2;
     if (!(st & 1)) {                              /* not busy */
       FL_STS2 = 0x34;                             /* clear done and error flags */

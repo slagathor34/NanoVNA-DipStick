@@ -177,49 +177,61 @@ static void ctl_answer(const uint8_t *d, unsigned len, unsigned asked) {
 static void ctl_ack(void) { ctl_tx = ctl_buf; ctl_left = 0; ctl_zlp = 0; ctl_send(); }   /* the empty packet that ends a request with no answer */
 static void ctl_stall(void) { ep_tx(0, ST_STALL); ep_rx(0, ST_STALL); }
 
-static void setup(const uint8_t *s) {
-  unsigned type = s[0], req = s[1], val = s[2] | (unsigned)s[3] << 8, len = s[6] | (unsigned)s[7] << 8;
-  ctl_left = 0; ctl_zlp = 0; ctl_out_len = 0;
+/* A request from the host. Returns 0 when it was refused (both directions left answering STALL,
+   which the hardware lifts by itself for the next request). */
+static int setup(const uint8_t *s) {
+  unsigned type = s[0], req = s[1], val = s[2] | (unsigned)s[3] << 8, idx = s[4] | (unsigned)s[5] << 8, len = s[6] | (unsigned)s[7] << 8;
+  ctl_left = 0; ctl_zlp = 0; ctl_out_len = 0; new_addr = 0;
+  ep_tx(0, ST_NAK);                               /* nothing of an earlier request, or an earlier refusal, is left to send */
   if ((type & 0x60) == 0) {                       /* the requests every device answers */
     switch (req) {
     case 0:                                       /* status: nothing to report */
       ctl_buf[0] = (type & 0x1F) == 0 ? 1 : 0; ctl_buf[1] = 0;   /* the device: self-powered */
-      ctl_answer(ctl_buf, 2, len); return;
-    case 5: new_addr = (uint8_t)(val | 0x80); ctl_ack(); return;   /* address: takes effect once this request is done */
+      ctl_answer(ctl_buf, 2, len); return 1;
+    case 5: new_addr = (uint8_t)(val | 0x80); ctl_ack(); return 1;   /* address: takes effect once this request is done */
     case 6: {                                     /* descriptor */
       unsigned kind = val >> 8, idx = val & 0xFF;
-      if (kind == 1) { ctl_answer(desc_device, sizeof desc_device, len); return; }
-      if (kind == 2) { ctl_answer(desc_config, sizeof desc_config, len); return; }
-      if (kind == 3 && idx == 0) { ctl_answer(desc_lang, sizeof desc_lang, len); return; }
+      if (kind == 1) { ctl_answer(desc_device, sizeof desc_device, len); return 1; }
+      if (kind == 2) { ctl_answer(desc_config, sizeof desc_config, len); return 1; }
+      if (kind == 3 && idx == 0) { ctl_answer(desc_lang, sizeof desc_lang, len); return 1; }
       if (kind == 3 && idx <= 3) {
         const char *t = desc_text[idx - 1];
         unsigned n = 0;
         ctl_buf[1] = 3;
         while (t[n] && 2 + 2 * n + 1 < sizeof ctl_buf) { ctl_buf[2 + 2 * n] = (uint8_t)t[n]; ctl_buf[3 + 2 * n] = 0; n++; }
         ctl_buf[0] = (uint8_t)(2 + 2 * n);
-        ctl_answer(ctl_buf, ctl_buf[0], len); return;
+        ctl_answer(ctl_buf, ctl_buf[0], len); return 1;
       }
       break;                                      /* anything else (a high-speed descriptor): we have none */
     }
-    case 8: ctl_buf[0] = configured; ctl_answer(ctl_buf, 1, len); return;
-    case 9:
-      if (val == 1) data_endpoints(); else configured = 0;
-      ctl_ack(); return;
-    case 10: ctl_buf[0] = 0; ctl_answer(ctl_buf, 1, len); return;   /* interface setting: the only one */
-    case 11: ctl_ack(); return;
-    case 1: case 3: ctl_ack(); return;            /* feature on or off (an endpoint's halt): accepted, nothing to do */
+    case 8: ctl_buf[0] = configured; ctl_answer(ctl_buf, 1, len); return 1;
+    case 9:                                       /* configuration: ours is number 1; 0 is "none" */
+      if (val == 1) data_endpoints();
+      else if (val == 0) { ep_zero(1); ep_zero(2); configured = 0; }
+      else break;
+      ctl_ack(); return 1;
+    case 10: ctl_buf[0] = 0; ctl_answer(ctl_buf, 1, len); return 1;   /* interface setting: the only one */
+    case 11: ctl_ack(); return 1;
+    case 1:                                       /* clear a feature. For a data endpoint that is "start again": */
+      if ((type & 0x1F) == 2 && val == 0 && configured) {   /* its next packet is DATA0, as the host's will be */
+        if (idx == 0x81) { ep_set(1, EP_DTOG_TX | EP_STAT_TX, ST_NAK << 4); tx_busy = 0; tx_full = 0; tx_stuck = 0; }
+        if (idx == 0x01) { ep_set(1, EP_DTOG_RX | EP_STAT_RX, ST_VALID << 12); rx_held = 0; }
+      }
+      ctl_ack(); return 1;
+    case 3: ctl_ack(); return 1;                  /* set a feature: accepted, nothing to do */
     }
   } else if ((type & 0x60) == 0x20) {             /* the serial port's own */
     switch (req) {
     case 0x20:                                    /* line coding from the host: 7 bytes follow */
-      if (len == sizeof line_coding) { ctl_out_len = (uint8_t)len; ep_rx(0, ST_VALID); return; }
+      if (len == sizeof line_coding) { ctl_out_len = (uint8_t)len; ep_rx(0, ST_VALID); return 1; }
       break;
-    case 0x21: ctl_answer(line_coding, sizeof line_coding, len); return;
-    case 0x22: ctl_ack(); return;                 /* DTR and RTS: accepted, not used */
-    case 0x23: ctl_ack(); return;                 /* break */
+    case 0x21: ctl_answer(line_coding, sizeof line_coding, len); return 1;
+    case 0x22: ctl_ack(); return 1;                 /* DTR and RTS: accepted, not used */
+    case 0x23: ctl_ack(); return 1;                 /* break */
     }
   }
   ctl_stall();
+  return 0;
 }
 
 static void ep0(uint16_t r) {
@@ -227,11 +239,16 @@ static void ep0(uint16_t r) {
     unsigned n = PMA_RD(BT_COUNT_RX(0)) & 0x3FF;
     if (n > PKT) n = PKT;
     if (r & EP_SETUP) {
+      /* A new request ends whatever the last one had not finished. If its last packet to the host
+         did get through meanwhile (r still says so), a new address it carried takes effect first;
+         then both "done" flags go, so that nothing below mistakes that old packet for one of this
+         request's and sends the next piece too early. */
       uint8_t s[8];
       pm_read(PM_EP0_RX, s, 8);
-      ep_clear(0, EP_CTR_RX);
-      setup(s);
-      if (!ctl_out_len) ep_rx(0, ST_VALID);       /* ready for the next request, or the end of this one */
+      if ((r & EP_CTR_TX) && new_addr) USB_WR(DADDR, new_addr);
+      ep_clear(0, EP_CTR_RX | EP_CTR_TX);
+      if (setup(s) && !ctl_out_len) ep_rx(0, ST_VALID);   /* ready for the end of this request; a refusal stays a refusal */
+      return;
     } else {
       ep_clear(0, EP_CTR_RX);
       if (ctl_out_len) {                          /* the data of SET_LINE_CODING */
@@ -244,7 +261,7 @@ static void ep0(uint16_t r) {
   }
   if (r & EP_CTR_TX) {
     ep_clear(0, EP_CTR_TX);
-    if (new_addr) { USB_WR(DADDR, new_addr); new_addr = 0; }
+    if (new_addr) { USB_WR(DADDR, new_addr); new_addr = 0; }   /* the acknowledgement went out at the old address: now the new one */
     if (ctl_left) ctl_send();
     else if (ctl_zlp) { ctl_zlp = 0; PMA_WR(BT_COUNT_TX(0), 0); ep_tx(0, ST_VALID); }
   }

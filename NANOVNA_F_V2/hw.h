@@ -9,6 +9,9 @@
 #if defined(DT_FV2) && !defined(DT_FV2_REVC) && !defined(DT_FV3) && !defined(DT_F1) && !defined(DT_FV2_REVD)
 #define DT_FV2_REVD              /* the NanoVNA-F V2 Rev.D build itself, not the boards built from the same files */
 #endif
+#if defined(DT_FV2_REVD) && !defined(DT_LAND)
+#error "The Rev.D build has both layouts: compile it with -DDT_LAND, as the Makefile does"
+#endif
 
 #define REG(a) (*(volatile uint32_t *)(a))
 #define GPIOA 0x40010800

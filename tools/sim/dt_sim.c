@@ -297,7 +297,7 @@ static void sim_sweep(void) {
     measured[0][i][0] = creal(g); measured[0][i][1] = cimag(g);
 #ifdef DT_LAND
     if (sweep_s21) {                       // a made-up through path: a filter 30 dB down at the band's ends, turning phase, times sim_thru
-      double x = sweep_points > 1 ? 2.0 * i / (sweep_points - 1) - 1.0 : 0;
+      double x = sweep_points > 1 ? 2.0 * i / (sweep_points - 1) - 0.5 : 0;   // its peak a quarter of the way along, away from the SWR dip
       double complex t = sim_thru * cexp(I * 3.0 * x) / (1.0 + 30.0 * x * x * x * x);
       measured[1][i][0] = creal(t); measured[1][i][1] = cimag(t);
       s21_points++;
@@ -653,8 +653,10 @@ static void fv2_through(void) {
   dt_go(V_ADV, A_THRU); push(); expect_view(V_CHART, -1);
   { int before = s21_points; loop_once(); loop_once(); dt_build_model();
     expect("the through chart opens and every point of its sweeps gets a through reading", U.chart == DT_CHART_S21 && sweep_s21 && s21_points - before >= sweep_points && M.chart == DT_CHART_S21 && M.chart_n == DT_CHART_MAX); }
-  expect("raw: the peak is the path's -26 dB, in the middle, and the marker is on it",
-         !M.s21_norm && fabsf(M.s21_db + 26.02f) < 0.1f && M.mk == DT_CHART_MAX / 2 && fabsf(M.ca[0] + 26.02f + 29.83f) < 0.2f && fabsf(M.s21_ph) < 0.5f);
+  expect("raw: the peak is the path's -26 dB, a quarter of the way along, and the marker is on it",
+         !M.s21_norm && fabsf(M.s21_db + 26.02f) < 0.1f && M.mk == DT_CHART_MAX / 4 && M.ca[0] < M.s21_db - 5 && M.ca[DT_CHART_MAX - 1] < M.s21_db - 30 && fabsf(M.s21_ph) < 2.0f);
+  expect("the marker's frequency is the gain peak's, not the SWR dip's",
+         M.mk_f == getFrequency((DT_CHART_MAX / 4) * (sweep_points - 1) / (DT_CHART_MAX - 1)) && M.mk_f < getFrequency(sweep_points / 2) - 100000);
   expect("its main key is ZERO, and it shows no reflection calibration", !strcmp(M.keys[3], "ZERO") && M.cal == -1 && !strcmp(M.title, "THROUGH (S21)"));
   snap("fv2_thru_raw");
   keyl("ZERO"); loop_once(); dt_build_model();
@@ -665,11 +667,11 @@ static void fv2_through(void) {
     expect("20 dB more loss in the path reads -20 dB across the band", worst < 0.01f && fabsf(M.s21_db + 20.0f) < 0.01f); }
   snap("fv2_thru_normalized");
   jog(1); dt_build_model();
-  expect("the jog moves the marker", U.mk_set && M.mk != DT_CHART_MAX / 2 + 100);
+  expect("the jog moves the marker, and its frequency with it", U.mk_set && M.mk != DT_CHART_MAX / 4 && M.mk_f == getFrequency(M.mk * (sweep_points - 1) / (DT_CHART_MAX - 1)));
   { int x = DT_CHART_PX + 10 * (DT_CHART_PW - 1) / (DT_CHART_MAX - 1) + 1; tap(x, DT_CHART_PY + 30); dt_build_model();
     expect("a tap on the chart puts the marker there", M.mk == 10); }
   push(); loop_once(); dt_build_model();
-  expect("a push goes back to raw", !M.s21_norm && fabsf(M.ca[DT_CHART_MAX / 2] + 46.02f) < 0.1f);
+  expect("a push goes back to raw", !M.s21_norm && fabsf(M.ca[DT_CHART_MAX / 4] + 46.02f) < 0.1f);
   push(); loop_once(); dt_build_model(); expect("and a push normalizes again", M.s21_norm);
   keyl(DT_KEY_UP); loop_once(); dt_build_model();
   expect("another band: the stored through reading no longer applies, the trace is raw", U.view == V_CHART && U.chart == DT_CHART_S21 && !M.s21_norm && !strcmp(M.keys[3], "ZERO"));
@@ -877,6 +879,8 @@ static int dt_sim_fv2(void) {
     keyl("CLEAR"); expect("CLEAR empties it", !U.call[0] && U.view == V_CALL);
     U.call_key = 0; jog(1); jog(1); push(); jog(-1); push();   // jog to C, type it, back to B, type it
     expect("typed with the jog", !strcmp(U.call, "CB"));
+    long_push(); expect("holding the push leaves the editor", U.view == V_SETTINGS && U.sel == S_CALL && !dt_call[0]);
+    push(); CALL_TAP('C'); CALL_TAP('B');
     keyl("CANCEL"); dt_build_model();
     expect("CANCEL keeps nothing", U.view == V_SETTINGS && U.sel == S_CALL && !dt_call[0] && config_saves == saves);
     push(); for (const char *t = "N0CALL !"; *t; t++) CALL_TAP(*t);

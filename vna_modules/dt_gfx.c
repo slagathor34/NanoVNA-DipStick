@@ -192,35 +192,43 @@ void dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const ch
 //------------------------------------------------------------------------------
 static uint16_t *band;          // current band buffer
 static int band_y, band_h;
+// The band's width in real pixels. On the F V2 Rev.D DT_DW is worked out from dt_land, a byte the
+// compiler must assume a write to the band could change: read once a frame here, not once a pixel.
+#ifdef DT_LAND
+static int band_w;
+#define BAND_W band_w
+#else
+#define BAND_W DT_DW
+#endif
 
 #define SWAP16(v) ((uint16_t)(((v) >> 8) | ((v) << 8)))
 
 static inline void put(int x, int y, dt_color_t c) {
-  if ((unsigned)x >= DT_DW) return;
+  if ((unsigned)x >= (unsigned)BAND_W) return;
   y -= band_y;
   if ((unsigned)y >= (unsigned)band_h) return;
-  band[y * DT_DW + x] = SWAP16(c);
+  band[y * BAND_W + x] = SWAP16(c);
 }
 
 static void fill(int x, int y, int w, int h, dt_color_t c) {
   int x1 = x + w, y1 = y + h;
   if (x < 0) x = 0;
-  if (x1 > DT_DW) x1 = DT_DW;
+  if (x1 > BAND_W) x1 = BAND_W;
   if (y < band_y) y = band_y;
   if (y1 > band_y + band_h) y1 = band_y + band_h;
   uint16_t v = SWAP16(c);
   for (; y < y1; y++) {
-    uint16_t *row = &band[(y - band_y) * DT_DW];
+    uint16_t *row = &band[(y - band_y) * BAND_W];
     for (int i = x; i < x1; i++) row[i] = v;
   }
 }
 
 // Blend color c over the band pixel with alpha a (0..15)
 static inline void blend(int x, int y, dt_color_t c, int a) {
-  if (a <= 0 || (unsigned)x >= DT_DW) return;
+  if (a <= 0 || (unsigned)x >= (unsigned)BAND_W) return;
   y -= band_y;
   if ((unsigned)y >= (unsigned)band_h) return;
-  uint16_t *d = &band[y * DT_DW + x];
+  uint16_t *d = &band[y * BAND_W + x];
   if (a >= 15) { *d = SWAP16(c); return; }
   uint16_t b = SWAP16(*d);
   int br = b >> 11, bg = (b >> 5) & 63, bb = b & 31;
@@ -348,7 +356,10 @@ static void draw_bits(const dt_prim_t *p) {
 }
 
 void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flush) {
-  int bh = buf_pixels / DT_DW;
+#ifdef DT_LAND
+  band_w = DT_DW;
+#endif
+  int bh = buf_pixels / BAND_W;
   if (bh < 1 || !prims) return;
   if (y0 < 0) y0 = 0;
   if (y1 > DT_H) y1 = DT_H;
@@ -356,7 +367,7 @@ void dt_gfx_render(int y0, int y1, uint16_t *buf, int buf_pixels, dt_flush_t flu
   band = buf;
   for (band_y = y0; band_y < y1; band_y += bh) {
     band_h = (band_y + bh <= y1) ? bh : y1 - band_y;
-    fill(0, band_y, DT_DW, band_h, bg_color);
+    fill(0, band_y, BAND_W, band_h, bg_color);
     for (int i = 0; i < n_prims; i++) {
       const dt_prim_t *p = &prims[i];
       if (p->y >= band_y + band_h || p->y + p->h <= band_y) continue;   // not in this band

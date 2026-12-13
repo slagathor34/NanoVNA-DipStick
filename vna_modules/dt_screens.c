@@ -1544,7 +1544,7 @@ static void build_text(const dt_model_t *m) {
   if (n < m->tx_max) dt_rect(20 + tw + 3, ty + 4, 3, dt_font_title.ascent - 2, T->accent);   // where the next one goes
   { char b[12], *p = dt_fmt_uint(b, (uint32_t)n); *p++ = '/'; dt_fmt_uint(p, m->tx_max);
     dt_text(DT_W - 20, by + 8, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b)); }
-  if (m->note && !dt_land) dt_text(20, by + bh - 20, &dt_font_small, T->muted, DT_LEFT, "On the menu and the landscape badge");
+  if (m->note) dt_text(DT_W - 20, by + bh - 20, &dt_font_small, T->muted, DT_RIGHT, m->note);
   for (int i = 0; i < DT_TEXT_KEYS; i++) {
     int x, y, w, h;
     dt_text_cell(i, &x, &y, &w, &h);

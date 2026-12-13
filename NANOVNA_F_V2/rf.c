@@ -453,6 +453,7 @@ int rf_measure_s21(cf_t *t, uint32_t n) {
   adc_skip(4 * SETTLE); adc_acc(n, &thr, 0, 0);
   PIN_SET(GPIOC, 1, c1); PIN_SET(GPIOC, 2, c2);
   sw_bridge(SW_DUT);                                 /* receiver back on the bridge */
+  adc_skip(SETTLE);                                  /* and settled there, should a reflection reading follow at once */
   float d = ref.re * ref.re + ref.im * ref.im;
   if (adc_dead || d <= 0) { t->re = t->im = 0; return 0; }
   t->re = (thr.re * ref.re + thr.im * ref.im) / d;
