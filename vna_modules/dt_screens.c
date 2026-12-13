@@ -1484,5 +1484,60 @@ int dt_chart_hit(const dt_model_t *m, int x, int y) { return dt_land ? l_chart_h
 int dt_coax_hit(const dt_model_t *m, int x, int y) { return dt_land ? l_coax_hit(m, x, y) : p_coax_hit(m, x, y); }
 int dt_vf_key_at(int x, int y) { return dt_land ? l_vf_key_at(x, y) : p_vf_key_at(x, y); }
 char dt_kp_key_at(int x, int y) { return dt_land ? l_kp_key_at(x, y) : p_kp_key_at(x, y); }
-void dt_screen_build(const dt_model_t *m) { if (dt_land) l_screen_build(m); else p_screen_build(m); }
+
+// Text entry (the call sign). One builder for both layouts: what is typed across the top, then the
+// keys, six across upright and ten across on its side.
+#define TX_COLS DT_PL(6, 10)
+#define TX_TOP  (DT_STATUS_H + DT_PL(78, 52))
+void dt_text_cell(int i, int *x, int *y, int *w, int *h) {
+  int rows = (DT_TEXT_KEYS + TX_COLS - 1) / TX_COLS, c = i % TX_COLS;
+  *h = (DT_KEYS_Y - 2 - TX_TOP) / rows;
+  *x = c * DT_W / TX_COLS; *w = (c + 1) * DT_W / TX_COLS - *x;
+  *y = TX_TOP + (i / TX_COLS) * *h;
+}
+int dt_text_key_at(int x, int y) {
+  for (int i = 0; i < DT_TEXT_KEYS; i++) {
+    int kx, ky, kw, kh;
+    dt_text_cell(i, &kx, &ky, &kw, &kh);
+    if (x >= kx && x < kx + kw && y >= ky && y < ky + kh) return i;
+  }
+  return -1;
+}
+static void build_text(const dt_model_t *m) {
+  if (dt_land) l_status(m); else status_bar(m);
+  const char *t = m->tx_text ? m->tx_text : "";
+  int n = (int)strlen(t), by = DT_STATUS_H + 6, bh = TX_TOP - by - 6;
+  dt_rect(6, by, DT_W - 12, bh, T->panel);
+  l_brackets(9, by + 3, DT_W - 18, bh - 6, 9, T->accent);
+  int ty = by + (bh - dt_font_title.height) / 2 - DT_PL(8, 0), tw = dt_text_width(&dt_font_title, t);
+  if (n) dt_text(20, ty, &dt_font_title, T->strong, DT_LEFT, t);
+  else dt_text(20, ty + 8, &dt_font_body, T->muted, DT_LEFT, "not set");
+  if (n < m->tx_max) dt_rect(20 + tw + 3, ty + 4, 3, dt_font_title.ascent - 2, T->accent);   // where the next one goes
+  { char b[12], *p = dt_fmt_uint(b, (uint32_t)n); *p++ = '/'; dt_fmt_uint(p, m->tx_max);
+    dt_text(DT_W - 20, by + 8, &dt_font_small, T->muted, DT_RIGHT, dt_strdup(b)); }
+  if (m->note && !dt_land) dt_text(20, by + bh - 20, &dt_font_small, T->muted, DT_LEFT, "On the menu and the landscape badge");
+  for (int i = 0; i < DT_TEXT_KEYS; i++) {
+    int x, y, w, h;
+    dt_text_cell(i, &x, &y, &w, &h);
+    bool sel = (i == m->tx_key), ok = (i == DT_TEXT_KEYS - 1), bs = (i == DT_TEXT_KEYS - 2);
+    if (sel) l_cham(x + 2, y + 2, w - 4, h - 4, 7, T->accent);
+    else { if (ok) l_cham(x + 2, y + 2, w - 4, h - 4, 7, T->panel); l_cham_line(x + 2, y + 2, w - 4, h - 4, 7, ok ? T->accent : T->border); }
+    dt_color_t c = sel ? T->on_accent : (ok || bs) ? T->accent_text : T->text;
+    int cx = x + w / 2, cy = y + h / 2;
+    if (bs) kp_backspace(cx, cy, c);
+    else if (ok) dt_text(cx, cy - dt_font_bodyb.height / 2, &dt_font_bodyb, c, DT_CENTER, "OK");
+    else if (m->tx_keys[i] == ' ') { dt_rect(cx - 12, cy + 6, 24, 3, c); dt_rect(cx - 12, cy, 3, 6, c); dt_rect(cx + 9, cy, 3, 6, c); }   // a space: a bracket lying down
+    else { char k[2] = {m->tx_keys[i], 0}; dt_text(cx, cy - dt_font_big.height / 2, &dt_font_big, c, DT_CENTER, dt_strdup(k)); }
+  }
+  if (dt_land) l_keys(m); else soft_keys(m);
+}
+
+void dt_screen_build(const dt_model_t *m) {
+  if (m->screen == DT_SCR_TEXT) {
+    T = &dt_themes[m->theme < DT_THEME_COUNT ? m->theme : 0];
+    dt_gfx_begin(T->bg);
+    build_text(m);
+  } else if (dt_land) l_screen_build(m);
+  else p_screen_build(m);
+}
 #endif

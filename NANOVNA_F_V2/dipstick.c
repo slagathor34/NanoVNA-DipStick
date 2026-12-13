@@ -202,6 +202,32 @@ static uint32_t checksum(const void *p, uint32_t len) {
 #define FV2_LAND_FLIP_MARK 0xA7             // on its side, ports right
 #define FV2_FLAG_ROT_ALT 0x01               // DT_FLAG_ROT_ALT, checked against dt_ui.c further down
 #endif
+#ifdef DT_FV2_REVD
+// The call sign typed in under Settings (dt_call, in dt_ui.c) is kept in the settings' own flash
+// sector, after them: it is erased and written with them. An older version saving its settings
+// erases it, and the call sign is then not set again (callsign.txt on the drive still shows).
+#define CALL_ADDR  (CONFIG_ADDR + 0x100)
+#define CALL_MAGIC 0x4C4C4143u              // "CALL"
+#define CALL_LEN   12                       // DT_CALL_MAX, checked further down
+typedef struct { uint32_t magic; char text[CALL_LEN + 4]; uint32_t checksum; } call_rec_t;
+static char dt_call_host[CALL_LEN + 1];     // what flash holds; dt_ui.c's dt_call is filled from it and saved to it
+static char *call_text(void);               // dt_call (defined in dt_ui.c, included further down)
+static int call_store(void) {
+  call_rec_t r;
+  memset(&r, 0, sizeof r);
+  r.magic = CALL_MAGIC;
+  { const char *t = call_text(); for (int i = 0; i < CALL_LEN && t[i]; i++) r.text[i] = t[i]; }   // the rest stays 0
+  r.checksum = checksum(&r, offsetof(call_rec_t, checksum));
+  if (!r.text[0]) return 1;                 // not set: the erased sector says so
+  return flash2_write(CALL_ADDR, &r, sizeof r);
+}
+static void call_fetch(void) {
+  const call_rec_t *r = (const call_rec_t *)CALL_ADDR;
+  dt_call_host[0] = 0;
+  if (r->magic != CALL_MAGIC || r->checksum != checksum(r, offsetof(call_rec_t, checksum))) return;
+  for (int i = 0; i < CALL_LEN && r->text[i] >= 0x20 && r->text[i] < 0x7F; i++) { dt_call_host[i] = r->text[i]; dt_call_host[i + 1] = 0; }
+}
+#endif
 static int config_save(void) {
   config.magic = FV2_MAGIC;
 #ifdef DT_FV2_REVD
@@ -211,6 +237,9 @@ static int config_save(void) {
 #endif
   config.checksum = checksum(&config, offsetof(config_t, checksum));
   int ok = flash2_erase(CONFIG_ADDR, FLASH2_SECTOR) && flash2_write(CONFIG_ADDR, &config, sizeof config);
+#ifdef DT_FV2_REVD
+  if (ok) ok = call_store();
+#endif
 #ifdef DT_FV2_REVD
   DT_CFG_FLAGS_RAW |= flip;
 #endif
@@ -223,6 +252,7 @@ static void config_load(void) {
   DT_CFG_FLAGS_RAW = (uint8_t)((DT_CFG_FLAGS_RAW & ~FV2_FLAG_ROT_ALT) |
                                (config._spare == FV2_FLIP_MARK || config._spare == FV2_LAND_FLIP_MARK ? FV2_FLAG_ROT_ALT : 0));
   dt_land = config._spare == FV2_LAND_MARK || config._spare == FV2_LAND_FLIP_MARK;
+  call_fetch();
 #endif
 }
 
@@ -649,6 +679,8 @@ void dt_ui_enter(void);
 #include "../vna_modules/dt_ui.c"
 #ifdef DT_FV2_REVD
 _Static_assert(DT_ROT_PORTRAIT_ALT == 1 && DT_FLAG_ROT_ALT == FV2_FLAG_ROT_ALT, "the flip values used above are dt_ui.c's");
+_Static_assert(DT_CALL_MAX == CALL_LEN, "the call sign record holds a whole call sign");
+static char *call_text(void) { return dt_call; }
 #endif
 #include "callsign.c"
 
@@ -711,6 +743,7 @@ int main(void) {
   touch_init();
 #ifdef DT_FV2_REVD
   config_load();                            // before the first drawing: the start screen is already the saved way up
+  strcpy(dt_call, dt_call_host);            // the call sign saved with the settings
   if (safe_start) { DT_CFG_FLAGS_RAW &= (uint8_t)~FV2_FLAG_ROT_ALT; dt_land = 0; }   // in RAM only
   lcd_land_set(dt_land);
   lcd_flip_set(DT_CFG_FLAGS_RAW & FV2_FLAG_ROT_ALT);

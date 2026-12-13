@@ -345,7 +345,7 @@ static void sim_flash_write(const void *buf) { memcpy(fake_flash, buf, DT_RESULT
 // Test driver
 //------------------------------------------------------------------------------
 static int fails, shot_n;
-static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV"};
+static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV", "CALL"};
 
 static void loop_once(void) {           // one pass of the firmware's main loop
   sim_sweep();
@@ -518,7 +518,7 @@ static void cs_shot(const char *txt, const char *name) {
 static void fv2_land(void) {
   printf("Landscape layout\n");
   { int bad = 0;
-    for (int n = 1; n <= DT_LIST_MAX; n++) for (int i = 0; i < n; i++) {
+    for (int n = 1; n <= 12; n++) for (int i = 0; i < n; i++) {
       int x, y, w, h;
       dt_list_cell(n, DT_LIST_ROW_H, i, &x, &y, &w, &h);
       if (dt_list_hit(n, DT_LIST_ROW_H, x + w / 2, y + h / 2) != i || dt_list_hit(n, DT_LIST_ROW_H, x, y) != i ||
@@ -773,7 +773,7 @@ static int dt_sim_fv2(void) {
       if (strstr(M.items[i].label, "SD") || !strcmp(M.items[i].label, "Brightness") || !strcmp(M.items[i].label, "Generator chip") ||
           !strcmp(M.items[i].label, "Screen") || !strcmp(M.items[i].label, "Firmware update")) other++;
 #ifdef DT_FV2_REVD
-    expect("eight settings: Brightness and Screen, and none for hardware the F V2 lacks", M.n_items == 8 && other == 2 && !strcmp(M.items[S_BRIGHT].label, "Brightness") && !strcmp(M.items[S_SCREEN].label, "Screen") && !strcmp(M.items[S_SCREEN].value, SIM_SCREEN_UP)); }
+    expect("nine settings: Brightness, Screen and Call sign, and none for hardware the F V2 lacks", M.n_items == 9 && !strcmp(M.items[S_CALL].label, "Call sign") && other == 2 && !strcmp(M.items[S_BRIGHT].label, "Brightness") && !strcmp(M.items[S_SCREEN].label, "Screen") && !strcmp(M.items[S_SCREEN].value, SIM_SCREEN_UP)); }
   { // every entry the F V2 does not list still has a place inside the list's storage
     static const int hidden[] = {S_GEN, S_BACKUP, S_RESTORE, S_DFU};
     int inside = 1;
@@ -789,6 +789,44 @@ static int dt_sim_fv2(void) {
     expect("brightness steps 25, 50, 75, 100 and wraps", ok && !strcmp(M.items[S_BRIGHT].value, "25%"));
     while (config._brightness != 100) push();
     dt_go(V_SETTINGS, 0); dt_build_model(); }
+  { // Call sign: typed on a grid of keys, kept with the settings, shown on the menu (and as the landscape badge)
+    int saves = config_saves;
+    dt_owner[0] = 0; dt_call[0] = 0;
+    dt_go(V_SETTINGS, S_CALL); dt_build_model();
+    expect("Call sign starts as not set", !strcmp(M.items[S_CALL].value, "not set"));
+    push(); expect_view(V_CALL, -1); snap("fv2_call_empty");
+    { int bad = 0;                              // every key is on the screen, clear of the keys row, and hit where it is drawn
+      for (int i = 0; i < DT_TEXT_KEYS; i++) {
+        int x, y, w, h;
+        dt_text_cell(i, &x, &y, &w, &h);
+        if (dt_text_key_at(x + w / 2, y + h / 2) != i || dt_text_key_at(x, y) != i || dt_text_key_at(x + w - 1, y + h - 1) != i) bad++;
+        if (x < 0 || x + w > DT_W || y < DT_STATUS_H || y + h > DT_KEYS_Y || w < 30 || h < 30) bad++;
+      }
+      expect("the forty keys are on the screen, big enough, and hit where they are drawn", bad == 0 && dt_text_key_at(5, DT_STATUS_H + 10) == -1); }
+#define CALL_TAP(ch) do { int k_ = (ch) == '<' ? DT_CALL_BS : (ch) == '!' ? DT_CALL_OK : (int)(strchr(dt_call_keys, (ch)) - dt_call_keys); \
+                          int x_, y_, w_, h_; dt_text_cell(k_, &x_, &y_, &w_, &h_); tap(x_ + w_ / 2, y_ + h_ / 2); } while (0)
+    for (const char *t = " N0CALL  /PX<"; *t; t++) CALL_TAP(*t);
+    expect("typed by touch: no space first, never two together, backspace takes the last", !strcmp(U.call, "N0CALL /P"));
+    snap("fv2_call_typed");
+    for (int i = 0; i < 20; i++) CALL_TAP('Z');
+    expect("twelve characters at most", strlen(U.call) == DT_CALL_MAX);
+    keyl("CLEAR"); expect("CLEAR empties it", !U.call[0] && U.view == V_CALL);
+    U.call_key = 0; jog(1); jog(1); push(); jog(-1); push();   // jog to C, type it, back to B, type it
+    expect("typed with the jog", !strcmp(U.call, "CB"));
+    keyl("CANCEL"); dt_build_model();
+    expect("CANCEL keeps nothing", U.view == V_SETTINGS && U.sel == S_CALL && !dt_call[0] && config_saves == saves);
+    push(); for (const char *t = "N0CALL !"; *t; t++) CALL_TAP(*t);
+    dt_build_model();
+    expect("OK saves it, without the space at its end, and goes back", U.view == V_SETTINGS && !strcmp(dt_call, "N0CALL") && config_saves == saves + 1 && !strcmp(M.items[S_CALL].value, "N0CALL"));
+    dt_go(V_MENU, 0); dt_build_model(); expect("it is the menu's line", M.owner && !strcmp(M.owner, "N0CALL"));
+    strcpy(dt_owner, "W1AW from the file"); dt_build_model(); expect("and comes before callsign.txt", !strcmp(M.owner, "N0CALL"));
+    dt_go(V_SETTINGS, S_CALL); push(); dt_build_model(); expect("the editor opens on what is saved", !strcmp(M.tx_text, "N0CALL"));
+    keyl("CLEAR"); keyl("SAVE"); dt_build_model();
+    expect("cleared and saved: the file's text shows again", !dt_call[0] && !strcmp(M.items[S_CALL].value, "from file"));
+    dt_go(V_MENU, 0); dt_build_model(); expect("on the menu too", M.owner && !strcmp(M.owner, "W1AW from the file"));
+    dt_owner[0] = 0; dt_go(V_SETTINGS, 0); dt_build_model();
+#undef CALL_TAP
+  }
   { // Screen: each press is a quarter turn (ports on top, left, at the bottom, right), so the layout
     // changes to the other one and back on the way to half a turn. The picture is turned by the board
     // code; here, that the layout, touch and keys follow.

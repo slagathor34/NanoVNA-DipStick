@@ -32,6 +32,7 @@ enum {
   DT_SCR_CABLE,        // cable length, loss and far end
   DT_SCR_HELP,         // help text for a screen (note), paragraphs split by '\n'
   DT_SCR_COAXT,        // Coax Test: length, open, short, Z0 and VF
+  DT_SCR_TEXT,         // type a short text on a grid of keys (the call sign; F V2 Rev.D)
 };
 
 enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT };
@@ -46,7 +47,11 @@ enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT };
 #define DTM_OPEN       0x40
 #define DTM_VALID      0x80
 
+#ifdef DT_LAND
+#define DT_LIST_MAX   13      // the F V2 Rev.D lists nine settings and has four more it never shows; no list drawn is longer than 12
+#else
 #define DT_LIST_MAX   12
+#endif
 extern uint8_t dt_help_clipped;      // set by the last help page drawn if any of its text did not make it
 #define DT_COAX_LIST_MAX 12          // Cable Check selector: one row per coax type
 // Glyphs outside ASCII in the DipStick fonts
@@ -128,6 +133,11 @@ typedef struct {
   // keypad
   const char *kp_text;         // digits typed so far
   const char *kp_err;          // why the last entry was refused, or NULL
+#ifdef DT_LAND
+  // text entry: tx_keys has one character for each key but the last two, which are backspace and OK
+  const char *tx_text, *tx_keys;
+  uint8_t tx_key, tx_max;      // the key the jog is on; the most characters the text may have
+#endif
   // list screens (menu, bands, setup, settings)
   dt_item_t items[DT_LIST_MAX];
   uint8_t n_items, sel, numbered;
@@ -203,6 +213,13 @@ int dt_chart_hit(const dt_model_t *m, int x, int y);
 char dt_kp_key_at(int x, int y);
 // Custom velocity-factor keypad (same grid): 0..11, or -1
 int dt_vf_key_at(int x, int y);
+#ifdef DT_LAND
+// Text entry: DT_TEXT_KEYS keys in a grid, six across upright and ten across on its side.
+// Where key i is drawn, and the key under a touch (-1: none).
+#define DT_TEXT_KEYS 40
+void dt_text_cell(int i, int *x, int *y, int *w, int *h);
+int dt_text_key_at(int x, int y);
+#endif
 #define DT_KEY_DOWN   "\x01"
 #define DT_KEY_UP     "\x02"
 #define DT_LIST_ROW_H DT_PL(38, 41)

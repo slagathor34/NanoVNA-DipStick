@@ -44,7 +44,7 @@ void lcd_set_flip(bool flip);
 #define DT_THEME_IDX     ((DT_CFG_THEME & 0x0F) % DT_THEME_COUNT)
 #define DT_COAX_IDX      ((DT_CFG_THEME >> 4) % DT_COAX_COUNT)
 
-enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV };
+enum { V_MENU, V_CHECK, V_MULTI, V_GROUPS, V_BANDS, V_CAL_SETUP, V_CAL_STEP, V_CAL_DONE, V_SETTINGS, V_ABOUT, V_SAVED, V_TUNE, V_KEYPAD, V_CHART, V_CABLE, V_HELP, V_CABLE_TBL, V_COAXT, V_ADV, V_CALL };   // V_CALL: the call sign editor (F V2 Rev.D)
 
 // Main menu entries
 // Cable Check coax types: velocity factor (typical; foam and solid versions differ)
@@ -100,6 +100,20 @@ static char dt_fv2_about[56];
 // Longer files are ignored, as the stock firmware does.
 #define DT_OWNER_MAX 50
 static char dt_owner[DT_OWNER_MAX + 1];   // "" = none
+#ifdef DT_LAND
+// The call sign typed in under Settings > Call sign (F V2 Rev.D), kept with the settings. It comes
+// before the text of callsign.txt; cleared, the file's text shows again.
+#define DT_CALL_MAX 12
+static char dt_call[DT_CALL_MAX + 1];     // "" = not set
+// The editor's keys, in the order they are laid out; after them come backspace and OK
+static const char dt_call_keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/ ";
+#define DT_CALL_BS  (DT_TEXT_KEYS - 2)
+#define DT_CALL_OK  (DT_TEXT_KEYS - 1)
+_Static_assert(sizeof dt_call_keys - 1 == DT_TEXT_KEYS - 2, "one cell for each character, then backspace and OK");
+static const char *dt_owner_text(void) { return dt_call[0] ? dt_call : dt_owner[0] ? dt_owner : NULL; }
+#else
+static const char *dt_owner_text(void) { return dt_owner[0] ? dt_owner : NULL; }
+#endif
 static void dt_fv2_set_lcd(const uint8_t id[3]) {
   static const char base[] = DT_FV2_VERSION " \x80 LCD ", hex[] = "0123456789ABCDEF";
   char *q = dt_fv2_about;
@@ -115,7 +129,7 @@ static void dt_fv2_set_lcd(const uint8_t id[3]) {
 #endif
 #if defined(DT_FV2_REVD)
 // NanoVNA-F V2 Rev.D: as the other F boards below, but its backlight can be dimmed and its picture turned over.
-enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_ABOUT, S_COUNT, S_GEN = S_COUNT, S_BACKUP, S_RESTORE, S_DFU };
+enum { S_THEME, S_BRIGHT, S_SCREEN, S_JOG, S_TOUCH, S_REF, S_ITU, S_CALL, S_ABOUT, S_COUNT, S_GEN = S_COUNT, S_BACKUP, S_RESTORE, S_DFU };
 #elif defined(DT_FV2)
 // NanoVNA-F V2: no SD card, no H4 generator chip, firmware goes in through its own
 // U-disk bootloader, and the screen has one way up. Entries past S_COUNT are never
@@ -203,6 +217,10 @@ static struct {
   float cx_z0;
   dt_cable_t cx;
   uint8_t vf_edit, vf_n, vf_d0, vf_d1, vf_key, vf_err;  // custom velocity factor: 0.XX
+#ifdef DT_LAND
+  char call[DT_CALL_MAX + 1];          // the call sign being typed
+  uint8_t call_key;                    // the editor key the jog is on
+#endif
   dt_cable_t cab;
   float cab_loss_hf, cab_loss_vhf, cab_loss_band;
   float cab_tbl[DT_LOSS_TBL];          // loss per dt_loss_tbl entry, < 0 = not measured
@@ -488,7 +506,7 @@ static const char *dt_help_text(uint8_t view) {
 
 static void dt_build_model(void) {
 #ifdef DT_LAND
-  dt_land_call = dt_owner[0] ? dt_owner : NULL;   // the badge at the top left of every screen
+  dt_land_call = dt_owner_text();   // the badge at the top left of every screen
 #endif
   memset(&M, 0, sizeof M);
   M.theme = DT_THEME_IDX;
@@ -525,7 +543,7 @@ static void dt_build_model(void) {
     M.items[M_CAL].value_warn = !M.items[M_CAL].value_good;
     M.n_items = M_COUNT;
 #ifdef DT_FV2
-    if (dt_owner[0]) M.owner = dt_owner;
+    M.owner = dt_owner_text();
 #endif
     M.note = !any_cal ? (dt_any_cal_slot() >= 0
                           ? "Starter calibrations let you measure now, roughly. Calibrate with your kit for real accuracy: about a minute per range."
@@ -678,6 +696,14 @@ static void dt_build_model(void) {
     dt_set_keys("MENU", "REDO", "ANTENNA CHECK", NULL);
     break;
   }
+#ifdef DT_LAND
+  case V_CALL:
+    M.screen = DT_SCR_TEXT; M.title = "CALL SIGN";
+    M.tx_text = U.call; M.tx_keys = dt_call_keys; M.tx_key = U.call_key; M.tx_max = DT_CALL_MAX;
+    M.note = "Shown on the main menu and, on its side, at the top left. CLEAR and SAVE to remove it.";
+    dt_set_keys("CANCEL", "CLEAR", "SAVE", NULL);
+    break;
+#endif
   case V_SETTINGS: {
     static char bright[8];
     char *p = dt_fmt_uint(bright, config._brightness); p[0] = '%'; p[1] = 0;
@@ -697,6 +723,9 @@ static void dt_build_model(void) {
     M.items[S_SCREEN].label = "Screen";             M.items[S_SCREEN].value = (DT_CFG_FLAGS & DT_FLAG_ROT_ALT) ? "Flipped" : "Ports on top";
 #endif
     M.items[S_JOG].label = "Jog direction";         M.items[S_JOG].value = (DT_CFG_FLAGS & DT_FLAG_JOG_REV) ? "Reversed" : "Normal";
+#ifdef DT_LAND
+    M.items[S_CALL].label = "Call sign";            M.items[S_CALL].value = dt_call[0] ? dt_call : dt_owner[0] ? "from file" : "not set";
+#endif
 #ifdef DT_FV2
     M.items[S_TOUCH].label = "Touch calibration";   M.items[S_TOUCH].value = "3 crosses";
 #else
@@ -1363,6 +1392,34 @@ static void dt_multi_scan(void) {
 //------------------------------------------------------------------------------
 // Actions
 //------------------------------------------------------------------------------
+#ifdef DT_LAND
+// Settings > Call sign: type it on a grid of keys (touch, or jog and push), SAVE or OK keeps it
+static void dt_back(void);
+static void dt_call_open(void) {
+  strcpy(U.call, dt_call);
+  U.call_key = 0;
+  dt_go(V_CALL, 0);
+}
+static void dt_call_save(void) {
+  int n = (int)strlen(U.call);
+  while (n && U.call[n - 1] == ' ') U.call[--n] = 0;   // no space left at the end
+  strcpy(dt_call, U.call);
+  dt_save_config();
+  dt_back();
+}
+static void dt_call_fire(int key) {
+  int n = (int)strlen(U.call);
+  U.call_key = (uint8_t)key;
+  U.dirty = true;
+  if (key == DT_CALL_OK) { dt_call_save(); return; }
+  if (key == DT_CALL_BS) { if (n) U.call[n - 1] = 0; return; }
+  if (key < 0 || key >= DT_CALL_BS || n >= DT_CALL_MAX) return;
+  char c = dt_call_keys[key];
+  if (c == ' ' && (!n || U.call[n - 1] == ' ')) return;   // not first, and never two together
+  U.call[n] = c; U.call[n + 1] = 0;
+}
+#endif
+
 static int dt_list_len(void) {
   switch (U.view) {
     case V_MENU:      return M_COUNT;
@@ -1453,6 +1510,9 @@ static void dt_back(void) {
       else             dt_go(V_MENU, M_SWR);
       break;
     case V_ADV:       dt_go(V_MENU, M_ADV); break;
+#ifdef DT_LAND
+    case V_CALL:      dt_go(V_SETTINGS, S_CALL); break;
+#endif
     case V_CABLE:
       if (U.vf_edit) { U.vf_edit = 0; U.vf_err = 0; U.dirty = true; break; }
       if (U.cab_pick) { dt_coax_close(); break; }
@@ -1801,6 +1861,9 @@ static void dt_select(void) {
       case S_RESTORE:
         if (!U.sd_armed) { U.sd_armed = 1; U.sd_msg = NULL; U.dirty = true; return; }   // first press asks
         U.sd_armed = 0; dt_sd_result(dt_sd_restore(0), " restored"); U.dirty = true; return;
+#ifdef DT_LAND
+      case S_CALL:   dt_call_open(); return;
+#endif
       case S_ABOUT:  dt_go(V_ABOUT, 0); return;
     }
     dt_save_config();
@@ -1816,6 +1879,9 @@ static void dt_select(void) {
     else dt_cable_measure();
     break;
   case V_KEYPAD: dt_kp_enter(1000000); break;      // jog push: MHz
+#ifdef DT_LAND
+  case V_CALL:   dt_call_fire(U.call_key); break;  // jog push: the key the jog is on
+#endif
   case V_COAXT:                                    // jog push: the main key
     if (U.cx_busy) break;
     if (U.cx_step == 0) { U.cx_step = 1; U.dirty = true; }
@@ -1836,6 +1902,13 @@ static void dt_move(int dir) {
     U.cx_len10 = (int16_t)v; U.dirty = true;
     return;
   }
+#ifdef DT_LAND
+  if (U.view == V_CALL) {                          // jog walks the keys; push types the one it is on
+    U.call_key = (uint8_t)((U.call_key + DT_TEXT_KEYS + (dir > 0 ? 1 : -1)) % DT_TEXT_KEYS);
+    U.dirty = true;
+    return;
+  }
+#endif
   if (U.view == V_CABLE && U.vf_edit) {            // jog walks the keypad; push activates the key
     U.vf_key = (uint8_t)((U.vf_key + 12 + (dir > 0 ? 1 : -1)) % 12);
     U.dirty = true;
@@ -1948,6 +2021,13 @@ static void dt_key(int k) {
     if (k == 2) { dt_band_step(1); U.mk_set = 0; }
     if (k == 3) { U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; }
     break;
+#ifdef DT_LAND
+  case V_CALL:                                     // CANCEL, CLEAR, SAVE
+    if (k == 0) dt_back();
+    if (k == 1) { U.call[0] = 0; U.dirty = true; }
+    if (k == 2) dt_call_save();
+    break;
+#endif
   case V_CABLE:
     if (U.cab_busy) break;
     if (U.vf_edit) {
@@ -2084,6 +2164,9 @@ static void dt_touch(int lx, int ly) {
     if (DT_IN_LEFT(x) && y >= DT_CABLE_COAX_Y && y < DT_CABLE_COAX_Y + DT_CHECK_ROW_H) { dt_coax_open(); return; }
   }
   if (U.view == V_KEYPAD) { char c = dt_kp_key_at(x, y); if (c) dt_kp_press(c); }
+#ifdef DT_LAND
+  if (U.view == V_CALL) { int ck = dt_text_key_at(x, y); if (ck >= 0) dt_call_fire(ck); }
+#endif
   if (U.view == V_CHART) {                         // tap the chart: marker there
     dt_build_model();
     int i = dt_chart_hit(&M, x, y);
