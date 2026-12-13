@@ -433,6 +433,33 @@ int rf_measure_s11(cf_t *g, uint32_t n) {
   return 1;
 }
 
+/* Through (S21), experimental. From the pin notes at the top: PA5 = 0, PB0 = 1 puts PORT 2 on the
+   receiver in place of the bridge. The reference is read first, through the bridge as for
+   reflection; then the input is moved, the gain raised if asked for, and after a longer settle (two
+   switches and the gain stage have moved) the same number of samples is taken. Gain and input go
+   back before returning, so the next reflection reading finds them as it expects.
+   The ratio is raw: cable, switch and gain step are all in it. A through normalization (cable
+   between the ports) divides them out. */
+static uint8_t s21_gain;
+void rf_s21_gain(int g) { s21_gain = (uint8_t)(g & 3); }
+int rf_measure_s21(cf_t *t, uint32_t n) {
+  cf_t ref, thr;
+  adc_dead = 0;
+  sw_bridge(SW_REF); rd = adc_wr();
+  adc_skip(SETTLE); adc_acc(n, &ref, 0, 0);
+  PIN_LO(GPIOA, 5); PIN_HI(GPIOB, 0);                /* receiver to PORT 2 */
+  uint32_t c1 = G_ODR(GPIOC) & 2u, c2 = G_ODR(GPIOC) & 4u;   /* the gain as it was (sw_source set it) */
+  if (s21_gain) { PIN_SET(GPIOC, 1, s21_gain & 1); PIN_SET(GPIOC, 2, s21_gain & 2); }
+  adc_skip(4 * SETTLE); adc_acc(n, &thr, 0, 0);
+  PIN_SET(GPIOC, 1, c1); PIN_SET(GPIOC, 2, c2);
+  sw_bridge(SW_DUT);                                 /* receiver back on the bridge */
+  float d = ref.re * ref.re + ref.im * ref.im;
+  if (adc_dead || d <= 0) { t->re = t->im = 0; return 0; }
+  t->re = (thr.re * ref.re + thr.im * ref.im) / d;
+  t->im = (thr.im * ref.re - thr.re * ref.im) / d;
+  return 1;
+}
+
 float rf_level_db(const cf_t *z, uint32_t n) {
   float mag = sqrtf(z->re * z->re + z->im * z->im);
   float pk = 2.0f * mag / ((float)n * 32767.0f);     /* peak, in converter counts */

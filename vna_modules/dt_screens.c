@@ -1016,6 +1016,10 @@ int dt_chart_hit(const dt_model_t *m, int x, int y) {
   return best;
 }
 
+#ifdef DT_LAND
+#include "dt_chart_s21.inc"
+#endif
+
 static void build_chart(const dt_model_t *m) {
   char b1[24], b2[24];
   // Marker readout
@@ -1026,7 +1030,22 @@ static void build_chart(const dt_model_t *m) {
   if (ok) {
     char *p = dt_fmt_fixed(b1, m->mk_f / 1e6f, m->mk_f < 100000000U ? 4 : 3);
     cat(p, " MHz");
+#ifdef DT_LAND                                       // beside a gain in dB the frequency has less room: the smaller font
+    if (m->chart == DT_CHART_S21) dt_text(18, y + 30, &dt_font_big, T->strong, DT_LEFT, dt_strdup(b1));
+    else
+#endif
     dt_text(18, y + 22, &dt_font_title, T->strong, DT_LEFT, dt_strdup(b1));
+#ifdef DT_LAND
+    if (m->chart == DT_CHART_S21) {                    // through: gain and phase at the marker
+      p = dt_fmt_fixed(b2, m->s21_db, 1); cat(p, " dB");   // (a plain "-": the title font has no proper minus sign)
+      dt_text(DT_W - 14, y + 22, &dt_font_title, T->strong, DT_RIGHT, dt_strdup(b2));
+      dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "GAIN");
+      p = cat(b1, "PHASE "); if (m->s21_ph < 0) p = cat(p, MINUS);
+      p = dt_fmt_fixed(p, m->s21_ph < 0 ? -m->s21_ph : m->s21_ph, 1); cat(p, "\x82");
+      dt_text(18, y + 62, &dt_font_body, T->text, DT_LEFT, dt_strdup(b1));
+      dt_text(DT_W - 14, y + 62, &dt_font_body, m->s21_norm ? T->good : T->warn, DT_RIGHT, m->s21_norm ? "normalized" : "raw");
+    } else {
+#endif
     if (m->swr < 9.995f) dt_fmt_fixed(b2, m->swr, 2); else strcpy(b2, "HI");
     dt_text(DT_W - 14, y + 22, &dt_font_title, m->swr <= 1.5f ? T->good : m->swr <= 2 ? T->text : T->warn, DT_RIGHT, dt_strdup(b2));
     dt_text(DT_W - 14, y + 6, &dt_font_small, T->muted, DT_RIGHT, "SWR");
@@ -1041,11 +1060,17 @@ static void build_chart(const dt_model_t *m) {
       p = cat(b2, "RL "); p = dt_fmt_fixed(p, -20.0f * log10f(g), 1); cat(p, " dB");
       dt_text(DT_W - 14, y + 62, &dt_font_body, T->muted, DT_RIGHT, dt_strdup(b2));
     }
+#ifdef DT_LAND
+    }
+#endif
   } else
     dt_text(18, y + 30, &dt_font_body, T->para, DT_LEFT, "Sweeping...");
   switch (m->chart) {
     case DT_CHART_SMITH: build_smith(m); break;
     case DT_CHART_RX:    build_rx_chart(m); break;
+#ifdef DT_LAND
+    case DT_CHART_S21:   build_s21_chart(m); break;
+#endif
     default:             build_swr_chart(m); break;
   }
   if (m->note)
@@ -1424,6 +1449,8 @@ void dt_screen_build(const dt_model_t *m) {
 #define rx_chart_y l_rx_chart_y
 #define build_swr_chart l_build_swr_chart
 #define build_rx_chart l_build_rx_chart
+#define s21_chart_y l_s21_chart_y
+#define build_s21_chart l_build_s21_chart
 #define build_chart l_build_chart
 #define fmt_len l_fmt_len
 #define build_coax_sheet l_build_coax_sheet
@@ -1466,6 +1493,8 @@ void dt_screen_build(const dt_model_t *m) {
 #undef rx_chart_y
 #undef build_swr_chart
 #undef build_rx_chart
+#undef s21_chart_y
+#undef build_s21_chart
 #undef build_chart
 #undef fmt_len
 #undef build_coax_sheet

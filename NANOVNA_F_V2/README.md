@@ -46,7 +46,9 @@ Also working on Rev.D: brightness (Settings > Brightness) and four ways round
 (Settings > Screen): upright or on its side, each either way up. On its side
 every screen has a landscape layout of its own (see "Held on its side" below).
 
-Not yet: USB, PORT 2 (S21).
+Rev.D also has a USB serial port with a console (see "USB" below), a call
+sign you can type in (Settings > Call sign), and, experimental, a through
+measurement between the ports (Advanced > Through (S21)).
 
 ## Installing, and going back
 
@@ -129,6 +131,45 @@ the box.
   cannot turn it, so the setting is kept where they do not look, and they start
   upright.
 
+### Call sign (Rev.D)
+
+**Settings > Call sign** opens a grid of keys: tap them, or move with the left
+and right keys and press the middle one. Up to twelve characters. It is kept
+with the settings and comes before `callsign.txt` on the drive; CLEAR and SAVE
+remove it and the file's text shows again.
+
+### USB (Rev.D)
+
+Plugged into a computer the unit is a serial port (USB ID 0483:5740, any speed
+setting). It gives the `ch> ` console that programs for the NanoVNA family
+use, so NanoVNA-Saver can read sweeps from it:
+
+| Command | |
+|---|---|
+| `help`, `info`, `version` | what this is |
+| `scan <start> <stop> [points [mask]]` | measure that range now: 2 to 1024 points, 50 kHz to 3 GHz. `mask` picks the columns: 1 frequency, 2 S11, 4 S21 |
+| `sweep [<start> <stop> [points]]` | show or set the range `scan` uses when given no numbers |
+| `frequencies`, `data [0\|1]` | the last scan of up to 201 points, or else the sweep on the screen: its frequencies, its S11 (0) or S21 (1) |
+| `pause`, `resume` | stop and restart the screen's own sweeping |
+| `vbat` | battery, mV |
+| `gain [0-3]` | receiver gain for the through reading (experimental) |
+| `dump <address> <bytes>` | flash contents in hex, with a checksum |
+
+S11 is corrected with the calibration in use where it covers the frequency;
+S21 is always the raw ratio. No interrupt is used: the port is served between
+measurements, so it does not disturb a reading. A safe start (left key held at
+power-on) leaves the port off.
+
+### Through, S21 (Rev.D, experimental)
+
+**Advanced > Through (S21)** shows the gain between PORT 1 and PORT 2 across
+the band, in dB, with a marker for gain and phase. Join the ports with a cable
+and press **ZERO**: that reading becomes 0 dB, and what you then put in
+the cable's place reads relative to it. That zero lasts until you
+change band or switch off. How this board's second port is switched was worked
+out from the pin notes below, not measured against a reference, so treat the
+numbers as experimental; reports are welcome.
+
 ### Held on its side (Rev.D)
 
 With `Ports left` or `Ports right` every screen is laid out again for the panel
@@ -151,8 +192,11 @@ The result is `NANOVNA_F_V2/build/NanoVNA-FV2_DipStick-<version>.bin`, for Rev.D
 
 The screens and the board's drawing code are tested on a PC (see
 `.github/workflows/ci.yml`): `tools/sim/dt_sim.c` runs every screen, and again in
-the landscape layout with `--land`, and `tools/sim/fv2_hw_test.c` runs the F V2's
-own drawing code against a simulated panel, upright, on its side and turned over.
+the landscape layout with `--land`. The board code has tests of its own:
+`fv2_hw_test.c` runs the drawing code against a simulated panel (upright, on its
+side, turned over), `fv2_usb_test.c` runs the USB port against a simulated
+peripheral with the test playing the PC, and `fv2_shell_test.c` runs every
+console command.
 
 **Rev.C** has a different processor (64 KB RAM) and screen, so it needs its own
 build: `make -C NANOVNA_F_V2 REVC=1`, giving `NanoVNA-FV2-RevC_DipStick-<version>.bin`.

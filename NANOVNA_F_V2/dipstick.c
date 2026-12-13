@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include "hw.h"
 #include "rf.h"
+#include "usb.h"
 #include "dt_gfx.h"
 
 //------------------------------------------------------------------------------
@@ -287,10 +288,20 @@ static void dt_results_write(const void *buf) {
 // Time
 //------------------------------------------------------------------------------
 static systime_t chVTGetSystemTimeX(void) { return now_ms(); }
+// The USB console (Rev.D; usb.c, shell.c): served from every wait and between the points of a
+// sweep, because nothing here runs from an interrupt. Elsewhere it is nothing.
+#ifdef DT_FV2_REVD
+static void shell_poll(void);
+static int shell_line_waiting(void);
+static void console_poll(void) { usb_poll(); shell_poll(); }
+#else
+static void console_poll(void) {}
+static int shell_line_waiting(void) { return 0; }
+#endif
 static void chThdSleepMilliseconds(int ms) {
   uint32_t t = now_ms();
   // the turn count is a backstop (about twice as long), so a stopped timer could never hang the unit
-  for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) { spin(200); wdt_feed(); }
+  for (uint32_t turns = (uint32_t)ms * 500u + 500u; turns && now_ms() - t < (uint32_t)ms; turns--) { spin(200); wdt_feed(); console_poll(); }
 }
 
 //------------------------------------------------------------------------------
@@ -362,6 +373,7 @@ static void cal_interpolate(freq_t f, float c[3][2]) {
 }
 
 // One sweep into measured[0]. Returns false if a key or touch cut it short.
+static uint8_t sweep_s21;   // 1: each point also gets a through (S21) reading, into measured[1] (the Through screen asks)
 static bool sweep(bool break_on_operation) {
   int n = sweep_points;
   bool apply = (cal_status & CALSTAT_APPLY) != 0;
@@ -380,9 +392,17 @@ static bool sweep(bool break_on_operation) {
       apply_error_term(d, c);
     }
     measured[0][i][0] = d[0]; measured[0][i][1] = d[1];
+#ifdef DT_FV2_REVD
+    if (sweep_s21) {
+      cf_t t;
+      rf_measure_s21(&t, sweep_nsamp);
+      measured[1][i][0] = t.re; measured[1][i][1] = t.im;
+    }
+#endif
+    console_poll();                         // between two readings, never during one
     if (break_on_operation) {
       input_poll();
-      if (operation_requested) return false;
+      if (operation_requested || shell_line_waiting()) return false;   // a console command waits no longer than a key
     }
   }
   return true;
@@ -571,7 +591,7 @@ static int touch_sample(void) {
   touch_py = TC_Y0 + (b - config.touch[3]) * (TC_Y1 - TC_Y0) / config.touch[4];
   return 1;
 }
-static bool dt_console_waiting(void) { return false; }   // this port has no console
+static bool dt_console_waiting(void) { return shell_line_waiting() != 0; }   // a command typed on the USB console (Rev.D)
 static int touch_check(void) {
   int now = touch_sample();
   if (now && !touch_down) {                 // two readings that agree, so a glitch is not a tap
@@ -683,6 +703,43 @@ _Static_assert(DT_CALL_MAX == CALL_LEN, "the call sign record holds a whole call
 static char *call_text(void) { return dt_call; }
 #endif
 #include "callsign.c"
+
+#ifdef DT_FV2_REVD
+//------------------------------------------------------------------------------
+// The USB console: what shell.c asks of its includer
+//------------------------------------------------------------------------------
+static void sh_out(const char *s, unsigned n) { usb_write(s, n); }
+static int  sh_in(void) { return usb_read(); }
+// One point for "scan", corrected with the calibration in use when it covers the frequency
+static int sh_measure(uint32_t hz, int mask, float s11[2], float s21[2]) {
+  cf_t g;
+  int ok = 1;
+  rf_set_freq(hz);
+  if (mask & 2) {
+    ok = rf_measure_s11(&g, sweep_nsamp);
+    s11[0] = g.re; s11[1] = g.im;
+    if ((cal_status & CALSTAT_APPLY) && hz >= cal_frequency0 && hz <= cal_frequency1) {
+      float c[3][2];
+      cal_interpolate(hz, c);
+      apply_error_term(s11, c);
+    }
+  }
+  if (ok && (mask & 4)) {
+    ok = rf_measure_s21(&g, sweep_nsamp);
+    s21[0] = g.re; s21[1] = g.im;
+  }
+  return ok;
+}
+static int  sh_ui_points(void) { return sweep_points; }
+static uint32_t sh_ui_freq(int i) { return getFrequency(i); }
+static void sh_ui_data(int ch, int i, float v[2]) { v[0] = measured[ch][i][0]; v[1] = measured[ch][i][1]; }
+static int  sh_vbat_mv(void) { return adc_vbat_read(); }
+static void sh_gain(int g) { rf_s21_gain(g); }
+static void sh_busy(void) { wdt_feed(); usb_poll(); }
+static uint8_t sh_peek(uint32_t addr) { return *(const volatile uint8_t *)addr; }
+#define SH_VERSION_TEXT "DipStick " DT_FV2_VERSION
+#include "shell.c"
+#endif
 
 static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector * 512u, buf, 512); }
 
@@ -809,12 +866,21 @@ int main(void) {
   callsign_read(drive_sector, (uint8_t *)spi_buffer);
 #endif
   dt_ui_start();
+#ifdef DT_FV2_REVD
+  if (!safe_start) usb_start();             // the console; a safe start leaves the port off
+#endif
   redraw_request = REDRAW_ALL;
   last_button = (uint16_t)get_buttons();    // a key still held from power-on is not a press
   last_button_down_ticks = now_ms();
   for (;;) {
     wdt_feed();
+#ifdef DT_FV2_REVD
+    console_poll();
+    shell_run();                            // a console command runs here and nowhere else
+    bool completed = shell_paused ? false : sweep(true);
+#else
     bool completed = sweep(true);
+#endif
     input_poll();
     dt_ui_input();
     operation_requested = OP_NONE;

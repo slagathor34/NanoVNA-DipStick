@@ -76,9 +76,13 @@ static const struct { const char *name; freq_t f; } dt_loss_tbl[] = {
 // The main menu holds what a first-time user needs. Charts and tests that go deeper sit one
 // level down, under Advanced, so new ones never crowd the first screen.
 enum { M_CHECK, M_MULTI, M_TUNE, M_SWR, M_CABLE, M_SAVED, M_CAL, M_ADV, M_SETTINGS, M_COUNT };
-enum { A_SMITH, A_RX, A_COAXT, A_COUNT };   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
+#ifdef DT_LAND                                // F V2 Rev.D: also the through (S21) chart
+enum { A_SMITH, A_RX, A_COAXT, A_THRU, A_COUNT };
+#else
+enum { A_SMITH, A_RX, A_COAXT, A_COUNT };
+#endif   // the SWR Chart is on the main menu: an SWR curve is a beginner's view too
 #define DT_VERSION "DT-1.16"      // shown on the About screen (H4 and V2 builds)
-#define DT_FV2_VERSION "V0.17-L2R" // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
+#define DT_FV2_VERSION "V0.17-L4" // the NanoVNA-F V2 port's own version (the same number is in NANOVNA_F_V2/Makefile)
 #if defined(DT_FV2)
 #ifdef DT_FV3                     // NanoVNA-F V3: its own version number (the same number is in NANOVNA_F_V2/Makefile)
 #undef DT_FV2_VERSION
@@ -454,6 +458,9 @@ static const char *const dt_adv_notes[] = {
   "Impedance on the Smith chart, with the 2:1 circle and a marker.",
   "Resistance and reactance across the band, with a marker.",
   "A cable's impedance (Z0) from open and shorted readings, and its VF if you know the length.",
+#ifdef DT_LAND
+  "Gain through whatever is between PORT 1 and PORT 2, in dB. Experimental on this board.",
+#endif
 };
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
 
@@ -504,8 +511,48 @@ static const char *dt_help_text(uint8_t view) {
   return NULL;
 }
 
+#ifdef DT_LAND
+// Through (S21), F V2 Rev.D. The host fills measured[1] with the raw reading (PORT 2 / reference)
+// while sweep_s21 is set. ZERO (a through normalization) keeps one such sweep, taken with a cable between the ports, and
+// from then on every reading is divided by it: the cable, the switches and the receiver's gain step
+// drop out, and the trace is gain relative to that cable. It is kept in RAM for the sweep it was
+// taken on: another band, or switching off, and the trace is raw again.
+static float dt_thru_ref[SWEEP_POINTS_MAX][2];
+static uint8_t dt_thru_on;
+static freq_t dt_thru_f0, dt_thru_f1;
+static uint16_t dt_thru_n;
+static bool dt_thru_valid(void) {
+  return dt_thru_on && dt_thru_f0 == frequency0 && dt_thru_f1 == frequency1 && dt_thru_n == sweep_points;
+}
+static void dt_thru_toggle(void) {
+  U.dirty = true;
+  if (dt_thru_valid()) { dt_thru_on = 0; return; }
+  if (!U.have || sweep_points < 2) return;          // nothing measured on this sweep yet
+  memcpy(dt_thru_ref, measured[1], sizeof dt_thru_ref);
+  dt_thru_f0 = frequency0; dt_thru_f1 = frequency1; dt_thru_n = sweep_points;
+  dt_thru_on = 1;
+}
+// Gain (dB, held between -120 and +60) and phase (degrees) at sweep point k
+static void dt_thru_point(int k, float *db, float *ph) {
+  float re = measured[1][k][0], im = measured[1][k][1];
+  if (dt_thru_valid()) {
+    float rr = dt_thru_ref[k][0], ri = dt_thru_ref[k][1], d = rr * rr + ri * ri;
+    if (d < 1e-18f) d = 1e-18f;                     // a reference of nothing: no division by zero
+    float nr = (re * rr + im * ri) / d, ni = (im * rr - re * ri) / d;
+    re = nr; im = ni;
+  }
+  float p = re * re + im * im;
+  if (!(p > 1e-12f)) p = 1e-12f;                    // also catches NaN
+  if (p > 1e6f) p = 1e6f;
+  *db = 10.0f * log10f(p);
+  *ph = (re == 0 && im == 0) ? 0 : atan2f(im, re) * 57.29578f;
+  if (*ph > -0.05f && *ph < 0.05f) *ph = 0;         // never "-0.0"
+}
+#endif
+
 static void dt_build_model(void) {
 #ifdef DT_LAND
+  sweep_s21 = U.view == V_CHART && U.chart == DT_CHART_S21;   // only then does a sweep take the through reading too
   dt_land_call = dt_owner_text();   // the badge at the top left of every screen
 #endif
   memset(&M, 0, sizeof M);
@@ -553,12 +600,19 @@ static void dt_build_model(void) {
     break;
   }
   case V_ADV: {
+#ifdef DT_LAND
+    static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test", "Through (S21)"};
+#else
     static const char *const labels[A_COUNT] = {"Smith Chart", "R + jX Chart", "Coax Test"};
+#endif
     M.screen = DT_SCR_MENU; M.title = "ADVANCED"; M.numbered = 1;
     M.cal = dt_cal_state();
     for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[i];
     M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.items[A_COAXT].value = "Z0, VF";
+#ifdef DT_LAND
+    M.items[A_THRU].value = "PORT 2";
+#endif
     M.n_items = A_COUNT;
     M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
     dt_set_keys("MENU", "UP", "DOWN", "OPEN");
@@ -789,8 +843,8 @@ static void dt_build_model(void) {
     M.keys[4] = "FREQ";
     break;
   case V_CHART: {
-    static const char *const titles[DT_CHART_COUNT] = {"SWR CHART", "SMITH CHART", "R + jX CHART"};
-    M.screen = DT_SCR_CHART; M.title = titles[U.chart];
+    static const char *const titles[DT_CHART_COUNT + 1] = {"SWR CHART", "SMITH CHART", "R + jX CHART", "THROUGH (S21)"};
+    M.screen = DT_SCR_CHART; M.title = titles[U.chart <= DT_CHART_COUNT ? U.chart : 0];
     M.chart = U.chart;
     M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.cal = dt_cal_state();
@@ -821,6 +875,24 @@ static void dt_build_model(void) {
     }
     M.note = !M.cal ? "NO CAL: readings are rough" : "Jog moves the marker. Push: next chart";
     dt_set_keys(U.chart_adv ? "BACK" : "MENU", DT_KEY_DOWN, DT_KEY_UP, "CHART");
+#ifdef DT_LAND
+    if (U.chart == DT_CHART_S21) {                  // the through chart has its own numbers, note and main key
+      M.cal = -1;                                   // the reflection calibration says nothing about this reading
+      M.s21_norm = dt_thru_valid();
+      if (U.have && sweep_points >= 2) {
+        int n = DT_CHART_MAX, best = 0;
+        for (int i = 0; i < n; i++) {
+          dt_thru_point(i * (sweep_points - 1) / (n - 1), &M.ca[i], &M.cb[i]);
+          if (M.ca[i] > M.ca[best]) best = i;
+        }
+        if (!U.mk_set) { U.mk = best; M.mk = best; }   // until moved, the marker is on the highest gain
+        M.s21_db = M.ca[M.mk]; M.s21_ph = M.cb[M.mk];
+      }
+      M.note = M.s21_norm ? "Zeroed: 0 dB is the cable you joined the ports with."
+                          : "Raw. Join the ports with a cable, then press ZERO.";
+      dt_set_keys("BACK", DT_KEY_DOWN, DT_KEY_UP, M.s21_norm ? "RAW" : "ZERO");
+    }
+#endif
     break;
   }
   case V_CABLE: {
@@ -1506,6 +1578,9 @@ static void dt_back(void) {
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
     case V_KEYPAD:    dt_go(U.kp_target ? V_CHECK : V_TUNE, 0); break;
     case V_CHART:                                  // back to the menu it was opened from
+#ifdef DT_LAND
+      if (U.chart == DT_CHART_S21) { dt_go(V_ADV, A_THRU); break; }
+#endif
       if (U.chart_adv) dt_go(V_ADV, U.chart == DT_CHART_RX ? A_RX : A_SMITH);
       else             dt_go(V_MENU, M_SWR);
       break;
@@ -1804,6 +1879,9 @@ static void dt_select(void) {
   case V_ADV:
     if (U.sel == A_COAXT) { U.cx_step = 0; U.cx_err = 0; if (!U.cx_lstep) U.cx_lstep = 1; dt_go(V_COAXT, 0); }
     else if (U.sel < A_COAXT) { U.chart_adv = 1; dt_chart_open(DT_CHART_SMITH + U.sel - A_SMITH); }
+#ifdef DT_LAND
+    else if (U.sel == A_THRU) { U.chart_adv = 1; dt_chart_open(DT_CHART_S21); }
+#endif
     break;
   case V_MULTI:
     if (U.sel < U.multi_n) dt_open_band(dt_groups[U.multi_group].first + U.sel);
@@ -1872,7 +1950,11 @@ static void dt_select(void) {
   case V_ABOUT: dt_back(); break;
   case V_SAVED: dt_saved_compare(U.sel); break;
   case V_TUNE:  U.tune_step = (U.tune_step + 1) % DT_TUNE_STEPS; U.dirty = true; break;   // jog push: next step
-  case V_CHART: U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; break;          // jog push: next chart
+  case V_CHART:                                    // jog push: next chart (the through chart: normalize, or back to raw)
+#ifdef DT_LAND
+    if (U.chart == DT_CHART_S21) { dt_thru_toggle(); break; }
+#endif
+    U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; break;
   case V_CABLE:
     if (U.vf_edit) dt_vf_fire(U.vf_key);
     else if (U.cab_pick) dt_coax_choose(U.cab_pick_sel);
@@ -2019,6 +2101,9 @@ static void dt_key(int k) {
     if (k == 0) dt_back();
     if (k == 1) { dt_band_step(-1); U.mk_set = 0; }
     if (k == 2) { dt_band_step(1); U.mk_set = 0; }
+#ifdef DT_LAND
+    if (k == 3 && U.chart == DT_CHART_S21) { dt_thru_toggle(); break; }
+#endif
     if (k == 3) { U.chart = (U.chart + 1) % DT_CHART_COUNT; U.dirty = true; }
     break;
 #ifdef DT_LAND

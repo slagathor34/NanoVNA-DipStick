@@ -18,6 +18,10 @@ int  rf_init(void);                       /* returns RF_* flags */
 void rf_set_freq(uint32_t hz);            /* 50 kHz .. 3 GHz; waits for the source to settle */
 void rf_measure(rf_meas_t *m, uint32_t nsamp);   /* nsamp is a multiple of 10 (1500 = 1 ms; Rev.C 750) */
 int  rf_measure_s11(cf_t *g, uint32_t nsamp);    /* raw reflection (test port / reference); 0 if no data */
+/* Raw through reading (PORT 2 / reference), experimental: the receiver's input is moved from the
+   reflection bridge to PORT 2 for it, at the gain rf_s21_gain() chose, and put back. 0 if no data. */
+int  rf_measure_s21(cf_t *t, uint32_t nsamp);
+void rf_s21_gain(int g);                         /* 0 (lowest, as for reflection) .. 3 */
 float rf_level_db(const cf_t *z, uint32_t nsamp);   /* signal level, dB below full scale */
 #ifdef DT_FV3
 int  rf_v3_lmx(void);                     /* 1: LMX2572-type synthesizers, 0: MAX2870-type (known after rf_init) */

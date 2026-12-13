@@ -35,7 +35,9 @@ enum {
   DT_SCR_TEXT,         // type a short text on a grid of keys (the call sign; F V2 Rev.D)
 };
 
-enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT };
+// The first three are stepped through by the CHART key. DT_CHART_S21 (F V2 Rev.D: gain through the
+// device between the ports, in dB) is a screen of its own, opened from Advanced.
+enum { DT_CHART_SWR = 0, DT_CHART_SMITH, DT_CHART_RX, DT_CHART_COUNT, DT_CHART_S21 = DT_CHART_COUNT };
 
 // Analyzer result flags (same meaning as in dt_analyzer.c)
 #define DTM_DIP_BELOW  0x01
@@ -134,6 +136,9 @@ typedef struct {
   const char *kp_text;         // digits typed so far
   const char *kp_err;          // why the last entry was refused, or NULL
 #ifdef DT_LAND
+  // through chart (DT_CHART_S21): at the marker, and whether the trace is divided by a stored through reading
+  float s21_db, s21_ph;        // dB, degrees
+  uint8_t s21_norm;
   // text entry: tx_keys has one character for each key but the last two, which are backspace and OK
   const char *tx_text, *tx_keys;
   uint8_t tx_key, tx_max;      // the key the jog is on; the most characters the text may have

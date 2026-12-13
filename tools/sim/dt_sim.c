@@ -284,12 +284,25 @@ static double complex raw_reading(int part, double f) {
 }
 
 static int glitch;
+#ifdef DT_LAND
+static uint8_t sweep_s21;          // set by dt_ui.c while the through chart is open (the host's, on the unit)
+static double sim_thru = 0.05;     // what the made-up through path is multiplied by: the cable and the gain step
+static int s21_points;             // through readings taken
+#endif
 static void sim_sweep(void) {
   for (int i = 0; i < sweep_points; i++) {
     double f = getFrequency(i);
     double complex g = (cal_status & CALSTAT_APPLY) ? part_gamma(attached, f) : raw_reading(attached, f);
     if (glitch && sweep_points > 50 && (i == 23 || i == 117)) g = -g;   // one-point spikes, as at a generator mode change
     measured[0][i][0] = creal(g); measured[0][i][1] = cimag(g);
+#ifdef DT_LAND
+    if (sweep_s21) {                       // a made-up through path: a filter 30 dB down at the band's ends, turning phase, times sim_thru
+      double x = sweep_points > 1 ? 2.0 * i / (sweep_points - 1) - 1.0 : 0;
+      double complex t = sim_thru * cexp(I * 3.0 * x) / (1.0 + 30.0 * x * x * x * x);
+      measured[1][i][0] = creal(t); measured[1][i][1] = cimag(t);
+      s21_points++;
+    }
+#endif
   }
 }
 static void cal_collect(int type) {
@@ -627,6 +640,57 @@ static void fv2_land(void) {
 }
 #endif
 
+#ifdef DT_LAND
+// Advanced > Through (S21): the gain between the ports in dB, raw or divided by a stored through reading
+static void fv2_through(void) {
+  printf("Through (S21)\n");
+  attached = PART_ANTENNA; dt_select_band(5); dt_band = 5;
+  dt_go(V_ADV, 0); dt_build_model();
+  expect("Advanced has a fourth entry, Through (S21)", M.n_items == 4 && A_COUNT == 4 && !strcmp(M.items[A_THRU].label, "Through (S21)"));
+  { int before = s21_points; dt_go(V_CHECK, 0); loop_once(); loop_once();
+    expect("Antenna Check takes no through readings", s21_points == before && !sweep_s21); }
+  sim_thru = 0.05;
+  dt_go(V_ADV, A_THRU); push(); expect_view(V_CHART, -1);
+  { int before = s21_points; loop_once(); loop_once(); dt_build_model();
+    expect("the through chart opens and every point of its sweeps gets a through reading", U.chart == DT_CHART_S21 && sweep_s21 && s21_points - before >= sweep_points && M.chart == DT_CHART_S21 && M.chart_n == DT_CHART_MAX); }
+  expect("raw: the peak is the path's -26 dB, in the middle, and the marker is on it",
+         !M.s21_norm && fabsf(M.s21_db + 26.02f) < 0.1f && M.mk == DT_CHART_MAX / 2 && fabsf(M.ca[0] + 26.02f + 29.83f) < 0.2f && fabsf(M.s21_ph) < 0.5f);
+  expect("its main key is ZERO, and it shows no reflection calibration", !strcmp(M.keys[3], "ZERO") && M.cal == -1 && !strcmp(M.title, "THROUGH (S21)"));
+  snap("fv2_thru_raw");
+  keyl("ZERO"); loop_once(); dt_build_model();
+  { float worst = 0; for (int i = 0; i < M.chart_n; i++) if (fabsf(M.ca[i]) > worst) worst = fabsf(M.ca[i]);
+    expect("normalized on the same path: 0 dB at every point, phase 0, key RAW", M.s21_norm && worst < 0.01f && fabsf(M.s21_ph) < 0.1f && !strcmp(M.keys[3], "RAW")); }
+  sim_thru = 0.005; loop_once(); dt_build_model();
+  { float worst = 0; for (int i = 0; i < M.chart_n; i++) if (fabsf(M.ca[i] + 20.0f) > worst) worst = fabsf(M.ca[i] + 20.0f);
+    expect("20 dB more loss in the path reads -20 dB across the band", worst < 0.01f && fabsf(M.s21_db + 20.0f) < 0.01f); }
+  snap("fv2_thru_normalized");
+  jog(1); dt_build_model();
+  expect("the jog moves the marker", U.mk_set && M.mk != DT_CHART_MAX / 2 + 100);
+  { int x = DT_CHART_PX + 10 * (DT_CHART_PW - 1) / (DT_CHART_MAX - 1) + 1; tap(x, DT_CHART_PY + 30); dt_build_model();
+    expect("a tap on the chart puts the marker there", M.mk == 10); }
+  push(); loop_once(); dt_build_model();
+  expect("a push goes back to raw", !M.s21_norm && fabsf(M.ca[DT_CHART_MAX / 2] + 46.02f) < 0.1f);
+  push(); loop_once(); dt_build_model(); expect("and a push normalizes again", M.s21_norm);
+  keyl(DT_KEY_UP); loop_once(); dt_build_model();
+  expect("another band: the stored through reading no longer applies, the trace is raw", U.view == V_CHART && U.chart == DT_CHART_S21 && !M.s21_norm && !strcmp(M.keys[3], "ZERO"));
+  sim_thru = 0; loop_once(); keyl("ZERO"); sim_thru = 0.05; loop_once(); dt_build_model();
+  { int bad = 0; for (int i = 0; i < M.chart_n; i++) if (!(M.ca[i] >= -120.5f && M.ca[i] <= 60.5f) || !(M.cb[i] >= -180.5f && M.cb[i] <= 180.5f)) bad++;
+    expect("normalized on nothing at all: every reading stays a number, inside -120 to +60 dB", M.s21_norm && bad == 0);
+    dt_render(); expect("and the chart still draws", !dt_gfx_overflow()); }
+  sim_thru = 1e30; loop_once(); dt_build_model();
+  { int bad = 0; for (int i = 0; i < M.chart_n; i++) if (!(M.ca[i] >= -120.5f && M.ca[i] <= 60.5f)) bad++;
+    expect("an absurdly large reading is held at the top of the range", bad == 0); }
+  sim_thru = 0.05;
+  keyl("BACK"); expect_view(V_ADV, A_THRU);
+  { int before = s21_points; dt_go(V_CHECK, 0); loop_once(); loop_once();
+    expect("leaving it stops the through readings", s21_points == before); }
+  dt_go(V_MENU, M_SWR); push(); loop_once();
+  { int seen_s21 = 0; for (int i = 0; i < 2 * DT_CHART_COUNT; i++) { push(); if (U.chart >= DT_CHART_COUNT) seen_s21 = 1; }
+    expect("the CHART key steps SWR, Smith and R + jX only", U.view == V_CHART && !seen_s21 && U.chart == DT_CHART_SWR); }
+  dt_go(V_MENU, M_CHECK);
+}
+#endif
+
 static void fv2_callsign(void) {
   static const char ex[] = "N0CALL Alexander Example alex@example.com", fifty[] = "12345678901234567890123456789012345678901234567890!";
   printf("callsign.txt\n");
@@ -907,6 +971,9 @@ static int dt_sim_fv2(void) {
   fv2_callsign();
 #ifdef DT_LAND
   if (dt_land) fv2_land();
+#endif
+#ifdef DT_LAND
+  fv2_through();
 #endif
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
