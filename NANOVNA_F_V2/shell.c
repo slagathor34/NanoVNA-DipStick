@@ -22,6 +22,8 @@
  *   pause, resume                 stop and restart the screen's own sweeping
  *   vbat                          battery, mV
  *   gain [0-3]                    receiver gain used for the through reading (experimental)
+ *   raw <frequency>               what the receiver sees on its three inputs there: level in dB
+ *                                 below full scale, and the smallest and largest sample (0..4095)
  *   dump <address> <bytes>        flash contents in hex, 32 bytes a line, then a checksum
  */
 
@@ -34,6 +36,8 @@ static uint32_t sh_ui_freq(int i);                              /* the frequency
 static void sh_ui_data(int ch, int i, float v[2]);              /* and its S11 (ch 0) or S21 (ch 1) */
 static int  sh_vbat_mv(void);
 static void sh_gain(int g);                                     /* receiver gain for the through reading, 0..3 */
+/* raw levels at hz: tenths of a dB below full scale, smallest and largest sample, for reference, test port, PORT 2. 0: no data */
+static int  sh_raw(uint32_t hz, int db10[3], int lo[3], int hi[3]);
 static void sh_busy(void);                                      /* called between points: serve USB, feed the watchdog */
 static uint8_t sh_peek(uint32_t addr);                          /* a byte of flash */
 #ifndef SH_VERSION_TEXT
@@ -209,6 +213,25 @@ static void sh_cmd_dump(const char *a) {
     sh_puts(b); sh_nl(); }
 }
 
+static void sh_cmd_raw(const char *a) {
+  static const char *const name[3] = {"ref", "port1", "port2"};
+  int ok, db10[3], lo[3], hi[3];
+  uint32_t f = sh_num(&a, &ok);
+  if (!ok || !sh_end(a)) { sh_puts("usage: raw <frequency>\r\n"); return; }
+  if (f < SH_F_MIN || f > SH_F_MAX) { sh_puts("range: 50000 to 3000000000 Hz\r\n"); return; }
+  if (!sh_raw(f, db10, lo, hi)) { sh_puts("no data from the receiver\r\n"); return; }
+  for (int i = 0; i < 3; i++) {
+    char b[48], *p = b;
+    int v = db10[i] < 0 ? -db10[i] : db10[i];
+    p = stpcpy(p, name[i]); *p++ = ' ';
+    if (db10[i] < 0) *p++ = '-';
+    p = sh_u32(p, (uint32_t)v / 10); *p++ = '.'; *p++ = (char)('0' + v % 10);
+    p = stpcpy(p, " dB "); p = sh_u32(p, (uint32_t)lo[i]); *p++ = '.'; *p++ = '.'; p = sh_u32(p, (uint32_t)hi[i]);
+    *p++ = '\r'; *p++ = '\n';
+    sh_out(b, (unsigned)(p - b));
+  }
+}
+
 static int sh_is(const char *line, const char *cmd, const char **args) {
   unsigned n = (unsigned)strlen(cmd);
   if (strncmp(line, cmd, n) || (line[n] != ' ' && line[n] != 0)) return 0;
@@ -224,7 +247,7 @@ static void shell_run(void) {
   if (!sh_ready) return;
   while (*l == ' ') l++;
   if (!*l) {}
-  else if (sh_is(l, "help", &a)) sh_puts("Commands: help info version scan sweep frequencies data pause resume vbat gain dump\r\n");
+  else if (sh_is(l, "help", &a)) sh_puts("Commands: help info version scan sweep frequencies data pause resume vbat gain raw dump\r\n");
   else if (sh_is(l, "version", &a)) sh_puts(SH_VERSION_NUM "\r\n");
   else if (sh_is(l, "info", &a))
     sh_puts("Board: NanoVNA-F_V2\r\nFirmware: " SH_VERSION_TEXT "\r\nRange: 50 kHz - 3 GHz\r\nPort 2 (S21): experimental\r\n");
@@ -241,6 +264,7 @@ static void shell_run(void) {
     if (!ok || !sh_end(a) || g > 3) sh_puts("usage: gain [0-3]\r\n");
     else { char b[12] = "gain "; sh_gain_now = (uint8_t)g; sh_gain((int)g); sh_u32(b + 5, g); sh_puts(b); sh_nl(); }
   }
+  else if (sh_is(l, "raw", &a)) sh_cmd_raw(a);
   else if (sh_is(l, "dump", &a)) sh_cmd_dump(a);
   else { sh_puts(l); sh_puts("?\r\n"); }
   sh_len = 0; sh_ready = 0;

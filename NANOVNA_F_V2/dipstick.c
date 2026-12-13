@@ -735,6 +735,13 @@ static uint32_t sh_ui_freq(int i) { return getFrequency(i); }
 static void sh_ui_data(int ch, int i, float v[2]) { v[0] = measured[ch][i][0]; v[1] = measured[ch][i][1]; }
 static int  sh_vbat_mv(void) { return adc_vbat_read(); }
 static void sh_gain(int g) { rf_s21_gain(g); }
+static int sh_raw(uint32_t hz, int db10[3], int lo[3], int hi[3]) {
+  rf_probe_t p;
+  rf_set_freq(hz);
+  rf_probe(&p, NSAMP_CAL);
+  for (int i = 0; i < 3; i++) { db10[i] = (int)(p.db[i] * 10.0f - 0.5f); lo[i] = p.lo[i]; hi[i] = p.hi[i]; }
+  return p.ok;
+}
 static void sh_busy(void) { wdt_feed(); usb_poll(); }
 static uint8_t sh_peek(uint32_t addr) { return *(const volatile uint8_t *)addr; }
 #define SH_VERSION_TEXT "DipStick " DT_FV2_VERSION

@@ -30,6 +30,12 @@ static uint32_t sh_ui_freq(int i) { return 14000000u + (uint32_t)i * 175000u; }
 static void sh_ui_data(int ch, int i, float v[2]) { v[0] = ch ? 0.25f : 0.5f; v[1] = (float)i; }
 static int  sh_vbat_mv(void) { return vbat; }
 static void sh_gain(int g) { gain_set = g; }
+static int raw_ok = 1;
+static int sh_raw(uint32_t hz, int db10[3], int lo[3], int hi[3]) {
+  db10[0] = -123; db10[1] = -5; db10[2] = -1004 + (int)(hz / 1000000000u);
+  for (int i = 0; i < 3; i++) { lo[i] = 100 * i; hi[i] = 4095 - i; }
+  return raw_ok;
+}
 static void sh_busy(void) { busy_calls++; }
 static uint8_t flash[64];
 static uint8_t sh_peek(uint32_t addr) { return flash[addr & 63]; }
@@ -108,6 +114,10 @@ int main(void) {
   expect("pause and resume", (run("pause\r"), shell_paused == 1) && (run("resume\r"), shell_paused == 0));
   expect("vbat in millivolts", !strcmp(run("vbat\r"), "vbat\r\n4123 mV\r\nch> "));
   expect("gain shows and sets the through gain", !strcmp(run("gain\r"), "gain\r\ngain 0\r\nch> ") && !strcmp(run("gain 3\r"), "gain 3\r\ngain 3\r\nch> ") && gain_set == 3 && strstr(run("gain 4\r"), "usage") && gain_set == 3);
+  expect("raw: the three inputs, level and sample range each", !strcmp(run("raw 1000000000\r"), "raw 1000000000\r\nref -12.3 dB 0..4095\r\nport1 -0.5 dB 100..4094\r\nport2 -100.3 dB 200..4093\r\nch> "));
+  raw_ok = 0;
+  expect("raw refuses a frequency out of range or missing, and says when the receiver is silent", strstr(run("raw 1\r"), "range") && strstr(run("raw\r"), "usage") && strstr(run("raw 1000000\r"), "no data"));
+  raw_ok = 1;
   for (int i = 0; i < 64; i++) flash[i] = (uint8_t)(i * 3);
   expect("dump: address, 32 bytes a line in hex, then the sum", !strncmp(run("dump 0x08010000 40\r") + 20, "08010000:000306090C0F", 21) && lines(out) == 4 && strstr(out, "\r\n08010020:606366696C6F7275\r\nsum 2340\r\nch> "));
   expect("dump stays inside the flash", strstr(run("dump 0x08100000 1\r"), "range") && strstr(run("dump 0x07FFFFFF 2\r"), "range") && strstr(run("dump 0x080FFFFF 2\r"), "range") &&

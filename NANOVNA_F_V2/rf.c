@@ -461,6 +461,24 @@ int rf_measure_s21(cf_t *t, uint32_t n) {
   return 1;
 }
 
+float rf_level_db(const cf_t *z, uint32_t n);
+void rf_probe(rf_probe_t *p, uint32_t n) {
+  cf_t z;
+  adc_dead = 0;
+  sw_bridge(SW_REF); rd = adc_wr();
+  adc_skip(SETTLE); adc_acc(n, &z, &p->lo[0], &p->hi[0]); p->db[0] = rf_level_db(&z, n);
+  sw_bridge(SW_DUT);
+  adc_skip(SETTLE); adc_acc(n, &z, &p->lo[1], &p->hi[1]); p->db[1] = rf_level_db(&z, n);
+  PIN_LO(GPIOA, 5); PIN_HI(GPIOB, 0);                /* receiver to PORT 2, as rf_measure_s21 does */
+  uint32_t c1 = G_ODR(GPIOC) & 2u, c2 = G_ODR(GPIOC) & 4u;
+  if (s21_gain) { PIN_SET(GPIOC, 1, s21_gain & 1); PIN_SET(GPIOC, 2, s21_gain & 2); }
+  adc_skip(4 * SETTLE); adc_acc(n, &z, &p->lo[2], &p->hi[2]); p->db[2] = rf_level_db(&z, n);
+  PIN_SET(GPIOC, 1, c1); PIN_SET(GPIOC, 2, c2);
+  sw_bridge(SW_DUT);
+  adc_skip(SETTLE);
+  p->ok = !adc_dead;
+}
+
 float rf_level_db(const cf_t *z, uint32_t n) {
   float mag = sqrtf(z->re * z->re + z->im * z->im);
   float pk = 2.0f * mag / ((float)n * 32767.0f);     /* peak, in converter counts */

@@ -153,6 +153,7 @@ use, so NanoVNA-Saver can read sweeps from it:
 | `pause`, `resume` | stop and restart the screen's own sweeping |
 | `vbat` | battery, mV |
 | `gain [0-3]` | receiver gain for the through reading (experimental) |
+| `raw <frequency>` | what the receiver sees there on its three inputs (reference, PORT 1, PORT 2): level and sample range |
 | `dump <address> <bytes>` | flash contents in hex, with a checksum |
 
 S11 is corrected with the calibration in use where it covers the frequency;

@@ -22,6 +22,11 @@ int  rf_measure_s11(cf_t *g, uint32_t nsamp);    /* raw reflection (test port / 
    reflection bridge to PORT 2 for it, at the gain rf_s21_gain() chose, and put back. 0 if no data. */
 int  rf_measure_s21(cf_t *t, uint32_t nsamp);
 void rf_s21_gain(int g);                         /* 0 (lowest, as for reflection) .. 3 */
+/* What the receiver sees on each of its three inputs at the frequency set, for finding out how the
+   through path behaves: level in dB below full scale, and the smallest and largest raw sample
+   (0 and 4095 are the converter's limits). [0] reference, [1] test port, [2] PORT 2 at the through gain. */
+typedef struct { float db[3]; int lo[3], hi[3]; int ok; } rf_probe_t;
+void rf_probe(rf_probe_t *p, uint32_t nsamp);
 float rf_level_db(const cf_t *z, uint32_t nsamp);   /* signal level, dB below full scale */
 #ifdef DT_FV3
 int  rf_v3_lmx(void);                     /* 1: LMX2572-type synthesizers, 0: MAX2870-type (known after rf_init) */
