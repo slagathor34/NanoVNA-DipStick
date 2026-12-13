@@ -88,6 +88,7 @@ static char *sh_float(char *p, float v) {
   return p;
 }
 static const char sh_hex[] = "0123456789ABCDEF";
+static char *sh_cat(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
 
 /* The next number on the line: decimal, 0x hex or 0b binary. 0 when there is none (*ok says which). */
 static uint32_t sh_num(const char **pp, int *ok) {
@@ -223,10 +224,10 @@ static void sh_cmd_raw(const char *a) {
   for (int i = 0; i < 3; i++) {
     char b[48], *p = b;
     int v = db10[i] < 0 ? -db10[i] : db10[i];
-    p = stpcpy(p, name[i]); *p++ = ' ';
+    p = sh_cat(p, name[i]); *p++ = ' ';
     if (db10[i] < 0) *p++ = '-';
     p = sh_u32(p, (uint32_t)v / 10); *p++ = '.'; *p++ = (char)('0' + v % 10);
-    p = stpcpy(p, " dB "); p = sh_u32(p, (uint32_t)lo[i]); *p++ = '.'; *p++ = '.'; p = sh_u32(p, (uint32_t)hi[i]);
+    p = sh_cat(p, " dB "); p = sh_u32(p, (uint32_t)lo[i]); *p++ = '.'; *p++ = '.'; p = sh_u32(p, (uint32_t)hi[i]);
     *p++ = '\r'; *p++ = '\n';
     sh_out(b, (unsigned)(p - b));
   }

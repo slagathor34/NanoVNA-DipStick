@@ -39,8 +39,11 @@
 #define USB_WAIT_MS(n) delay_ms(n)
 #define USB_NOW_MS()   now_ms()
 #define USB_ON_CRYSTAL (cpu_hz == 168000000u)
-#define USB_IRQ_OFF()  do { REG(0xE000E180) = 1u << 20; __asm volatile ("dsb\n isb"); } while (0)   /* NVIC: interrupt 20 off, and no longer on its way */
-#define USB_IRQ_ON()   (REG(0xE000E100) = 1u << 20)
+/* NVIC: interrupt 20 off (and no longer on its way), and on again. Each is also a point the
+   compiler may not move memory accesses across ("memory"): what the main program does to the
+   queues between the two must really happen between the two. */
+#define USB_IRQ_OFF()  do { REG(0xE000E180) = 1u << 20; __asm volatile ("dsb\n isb" ::: "memory"); } while (0)
+#define USB_IRQ_ON()   do { __asm volatile ("" ::: "memory"); REG(0xE000E100) = 1u << 20; } while (0)
 #endif
 
 #define EPR(n)   (4u * (n))          /* register offsets */
@@ -172,6 +175,7 @@ static void data_endpoints(void) {                /* the host has chosen the con
   USB_WR(EPR(2), EP_INTERRUPT | 2);
   ep_rx(1, ST_VALID); ep_tx(1, ST_NAK);
   ep_tx(2, ST_NAK);
+  rx_w = rx_r = tx_w = tx_r = 0;                  /* a new port starts with nothing queued either way */
   rx_held = tx_busy = tx_full = tx_stuck = 0;
   configured = 1;
 }
@@ -359,6 +363,9 @@ void usb_start(void) {
 
 int usb_connected(void) { return started && configured; }
 
+/* For the crash screen: the port is left alone from here on (the caller has masked interrupts) */
+void usb_halt(void) { started = 0; }
+
 int usb_read(void) {
   int c = -1;
   usb_hold();
@@ -375,20 +382,22 @@ void usb_write(const void *data, unsigned n) {
   const uint8_t *d = (const uint8_t *)data;
   if (!usb_connected()) return;
   for (unsigned i = 0; i < n; i++) {
-    usb_hold();
-    if (tx_used() == TXQ - 1) {                   /* full: let it drain, but not for ever */
-      usb_release();
-      uint32_t t0 = USB_NOW_MS();
-      while (tx_used() == TXQ - 1 && !tx_stuck && usb_connected()) {
-        usb_poll();
-        if (USB_NOW_MS() - t0 > 100) tx_stuck = 1;
-      }
-      if (tx_stuck || !usb_connected()) return;   /* no program is reading the port: the rest is dropped */
+    uint32_t t0 = USB_NOW_MS();
+    for (;;) {
+      /* Everything is decided and done with the interrupt held off: between a check and the write
+         it allows, a bus reset or a finished packet could otherwise change what was checked. */
       usb_hold();
+      if (!usb_connected() || tx_stuck) { usb_release(); return; }   /* no program is reading the port: the rest is dropped */
+      if (tx_used() < TXQ - 1) {
+        txq[tx_w] = d[i];
+        tx_w = (uint16_t)((tx_w + 1) % TXQ);
+        usb_release();
+        break;
+      }
+      serve();                                    /* full: let it drain, but not for ever */
+      if (tx_used() == TXQ - 1 && USB_NOW_MS() - t0 > 100) tx_stuck = 1;
+      usb_release();
     }
-    txq[tx_w] = d[i];
-    tx_w = (uint16_t)((tx_w + 1) % TXQ);
-    usb_release();
   }
   usb_poll();
 }

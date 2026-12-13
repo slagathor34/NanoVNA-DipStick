@@ -11,4 +11,5 @@ void usb_write(const void *data, unsigned n);   /* to the PC; dropped if no prog
 void usb_irq_handler(void);                 /* interrupt 20 */
 void usb_hold(void);                        /* keep the interrupt off, e.g. while flash is being written; nests */
 void usb_release(void);
+void usb_halt(void);                        /* stop serving the port: for the crash screen, with interrupts masked */
 void usb_flush(void);                       /* wait, briefly, for what was written to go */

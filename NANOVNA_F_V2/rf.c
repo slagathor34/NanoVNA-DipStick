@@ -235,11 +235,17 @@ static void hmc_init(void) {
   delay_ms(100);
   PIN_LO(GPIOE, 2); PIN_LO(GPIOE, 6); PIN_LO(GPIOE, 4); PIN_LO(GPIOE, 5);
   delay_ms(5);
-  PIN_HI(GPIOE, 2); PIN_HI(GPIOE, 6); PIN_HI(GPIOE, 4); PIN_HI(GPIOE, 5);
+  /* The chips take their serial mode from which of the two lines rises first: enable, then clock,
+     clearly apart (they used to go up within nanoseconds of each other, on slow pin drivers). */
+  PIN_HI(GPIOE, 2); PIN_HI(GPIOE, 6);
   udelay(5);
-  hmc_setup(0); hmc_on[0] = 1;
+  PIN_HI(GPIOE, 4); PIN_HI(GPIOE, 5);
+  udelay(5);
+  hmc_setup(0);
   delay_ms(100);
-  hmc_setup(1); hmc_on[1] = 1;
+  hmc_setup(1);
+  /* hmc_on stays "not known": the first hmc_enable writes the VCO on or off, whatever it is. A chip
+     that kept its supply through a restart can still be off from the last low-band sweep. */
 }
 #endif
 

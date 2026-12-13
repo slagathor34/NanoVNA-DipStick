@@ -739,7 +739,7 @@ static int sh_raw(uint32_t hz, int db10[3], int lo[3], int hi[3]) {
   rf_probe_t p;
   rf_set_freq(hz);
   rf_probe(&p, NSAMP_CAL);
-  for (int i = 0; i < 3; i++) { db10[i] = (int)(p.db[i] * 10.0f - 0.5f); lo[i] = p.lo[i]; hi[i] = p.hi[i]; }
+  for (int i = 0; i < 3; i++) { db10[i] = (int)(p.db[i] * 10.0f + (p.db[i] < 0 ? -0.5f : 0.5f)); lo[i] = p.lo[i]; hi[i] = p.hi[i]; }
   return p.ok;
 }
 static void sh_busy(void) { wdt_feed(); usb_poll(); }
@@ -759,6 +759,8 @@ static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector 
 
 static void stop(const char *a, const char *b) {
 #ifdef DT_FV2_REVD
+  __asm volatile ("cpsid i");   /* nothing interrupts the last screen, and its wait no longer serves the USB port: */
+  usb_halt();                   /* whatever stopped the firmware may have been there */
   backlight_set(100);   /* the message must be readable whatever the dimming was doing */
 #endif
   fill(0, 0, LCD_W, LCD_H, C_BG);
