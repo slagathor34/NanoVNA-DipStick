@@ -435,9 +435,13 @@ int rf_measure_s11(cf_t *g, uint32_t n) {
 
 /* Through (S21), experimental. From the pin notes at the top: PA5 = 0, PB0 = 1 puts PORT 2 on the
    receiver in place of the bridge. The reference is read first, through the bridge as for
-   reflection; then the input is moved, the gain raised if asked for, and after a longer settle (two
-   switches and the gain stage have moved) the same number of samples is taken. Gain and input go
-   back before returning, so the next reflection reading finds them as it expects.
+   reflection. Then the bridge is set to "test port", so that the signal leaves by PORT 1 (in
+   "reference" it does not: on a Rev.D unit a cable between the ports then read 58 dB down, and
+   about 12 dB up once this was done), the receiver's input is moved to PORT 2, the gain raised if
+   asked for, and after a longer settle (the switches and the gain stage have moved) the same number
+   of samples is taken. Gain and input go back before returning, so the next reflection reading
+   finds them as it expects. Measured on that unit with a short cable, 5 to 134 MHz: at gain 0 the
+   converter is used to about a third of its range; gains 1 and 3 overload it, so 0 is the default.
    The ratio is raw: cable, switch and gain step are all in it. A through normalization (cable
    between the ports) divides them out. */
 static uint8_t s21_gain;
@@ -447,6 +451,7 @@ int rf_measure_s21(cf_t *t, uint32_t n) {
   adc_dead = 0;
   sw_bridge(SW_REF); rd = adc_wr();
   adc_skip(SETTLE); adc_acc(n, &ref, 0, 0);
+  sw_bridge(SW_DUT);                                 /* the signal out of PORT 1 */
   PIN_LO(GPIOA, 5); PIN_HI(GPIOB, 0);                /* receiver to PORT 2 */
   uint32_t c1 = G_ODR(GPIOC) & 2u, c2 = G_ODR(GPIOC) & 4u;   /* the gain as it was (sw_source set it) */
   if (s21_gain) { PIN_SET(GPIOC, 1, s21_gain & 1); PIN_SET(GPIOC, 2, s21_gain & 2); }
