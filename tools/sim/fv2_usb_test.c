@@ -47,12 +47,16 @@ static void sim_wr(unsigned off, unsigned v) {
 #define USB_WAIT_MS(n) (sim_ms += (n))
 #define USB_NOW_MS()   (sim_ms++)        // time passes while the firmware waits
 #define USB_ON_CRYSTAL on_crystal
+static int irq_enabled, irq_offs, irq_bad;   // the interrupt's enable bit; times it was switched off; a switch-on while it should be held
+#define USB_IRQ_OFF()  (irq_enabled = 0, irq_offs++)
+#define USB_IRQ_ON()   (irq_enabled = 1)
 #include "../../NANOVNA_F_V2/usb.c"
 
 // ---- the PC ----
 static int host_addr, tog_in[3], tog_out[3], tog_err;
 static int lazy;   // 1: the firmware does not get to look at the bus after each packet (it was busy measuring)
-#define SERVE() do { if (!lazy) for (int i_ = 0; i_ < 4; i_++) usb_poll(); } while (0)
+// Looking at the bus is the interrupt handler when the interrupt is enabled, as on the unit
+#define SERVE() do { if (!lazy) for (int i_ = 0; i_ < 4; i_++) { if (irq_enabled) usb_irq_handler(); else irq_bad++; usb_poll(); } } while (0)
 enum { H_NAK = -1, H_STALL = -2, H_GONE = -3 };
 static int listening(void) { return (reg[0x4C / 4] & 0x80) && (reg[0x4C / 4] & 0x7F) == host_addr; }
 static void done(unsigned ep, int rx) { reg[ep] |= rx ? 0x8000 : 0x0080; reg[0x44 / 4] = (uint16_t)((reg[0x44 / 4] & ~0x1Fu) | 0x8000 | ep | (rx ? 0x10 : 0)); }
@@ -167,7 +171,10 @@ int main(void) {
   usb_start();
   expect("48 MHz is the core clock divided by 3.5, and the port's clock is on", (clk_cfg >> 27 & 1) && !(clk_cfg >> 22 & 3) && (apb1enr >> 23 & 1) && !(apb1rstr >> 23 & 1));
   expect("the pull-up goes off, then on: the PC sees the unit plugged in afresh", pullup_n == 2 && pullup_log[0] == 0 && pullup_log[1] == 1 && sim_ms >= 20);
-  expect("no interrupt source is enabled", reg[0x40 / 4] == 0);
+  expect("two interrupt sources are on, a packet through and a bus reset, and the interrupt itself", reg[0x40 / 4] == 0x8400 && irq_enabled);
+  { int e = irq_enabled, o = irq_offs;
+    usb_hold(); usb_hold(); int inner = irq_enabled; usb_poll(); int still = irq_enabled; usb_release(); int half = irq_enabled; usb_release();
+    expect("held off, it stays off through nested holds and a poll, and comes back with the last release", e && !inner && !still && !half && irq_enabled && irq_offs > o); }
 
   host_reset();
   expect("after a bus reset: address 0, the control endpoint listening", reg[0x4C / 4] == 0x80 && (reg[0] >> 12 & 3) == 3 && (reg[0] & 0x0600) == 0x0200);
@@ -322,6 +329,7 @@ int main(void) {
     }
     expect("ten more resets, each followed by a working port", ok); }
   expect("toggles were right all the way through", tog_err == 0);
+  expect("the interrupt was never left off between two packets", irq_bad == 0 && irq_enabled);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }

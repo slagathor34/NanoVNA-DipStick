@@ -45,8 +45,20 @@ __attribute__((naked)) void Default_Handler(void) {
 #else
 void Default_Handler(void) { for (;;) {} }
 #endif
+#if defined(DT_FV2) && !defined(DT_FV2_REVC) && !defined(DT_FV3) && !defined(DT_F1)
+/* Rev.D: one interrupt is used, the USB port's (number 20; usb.c). Everything else still ends on the crash screen. */
+void usb_irq_handler(void);
+__attribute__((section(".isr_vector"), used))
+const void *const vectors[16 + 60] = {
+  &_estack, (void *)Reset_Handler,
+  [2 ... 16 + 19] = (void *)Default_Handler,
+  [16 + 20] = (void *)usb_irq_handler,
+  [16 + 21 ... 75] = (void *)Default_Handler,
+};
+#else
 __attribute__((section(".isr_vector"), used))
 const void *const vectors[16 + 60] = {
   &_estack, (void *)Reset_Handler,
   [2 ... 75] = (void *)Default_Handler,
 };
+#endif

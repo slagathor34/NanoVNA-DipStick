@@ -57,9 +57,13 @@ uint32_t cpu_hz = 8000000;
 
 #if defined(DT_FV2_REVD) && !defined(DT_HOST_TEST)
 #include "usb.h"
-#define USB_SERVE() usb_poll()        /* Rev.D: the USB port has no interrupt and is served from every wait */
+#define USB_SERVE() usb_poll()        /* Rev.D: the USB port is also served from every wait, */
+#define USB_HOLD()  usb_hold()        /* and its interrupt held off while flash is erased or written */
+#define USB_FREE()  usb_release()
 #else
 #define USB_SERVE() ((void)0)
+#define USB_HOLD()  ((void)0)
+#define USB_FREE()  ((void)0)
 #endif
 void delay_ms(uint32_t ms) {
   while (ms--) {                      /* SysTick wraps once per millisecond; poll its flag */
@@ -612,6 +616,7 @@ static int fl_inside(uint32_t addr, uint32_t len) {
 int flash2_erase(uint32_t addr, uint32_t len) {
   if (!fl_inside(addr, len) || (addr & (FLASH2_SECTOR - 1))) return 0;
   int ok = 1;
+  USB_HOLD();                                     /* no interrupt while the flash controller is busy: fl_wait serves the port */
   fl_unlock();
   /* whole-register writes: nothing left over from the step before can start an erase */
   for (uint32_t a = addr; a < addr + len && ok; a += FLASH2_SECTOR) {
@@ -622,6 +627,7 @@ int flash2_erase(uint32_t addr, uint32_t len) {
     FL_CTRL2 = 0;
   }
   FL_CTRL2 = 0x80;                                /* lock again */
+  USB_FREE();
   for (const uint32_t *p = (const uint32_t *)addr; ok && p < (const uint32_t *)(addr + len); p++) ok = *p == 0xFFFFFFFFu;
   return ok;
 }
@@ -629,6 +635,7 @@ int flash2_write(uint32_t addr, const void *data, uint32_t len) {
   if (!fl_inside(addr, len) || (addr & 1)) return 0;
   const uint8_t *d = (const uint8_t *)data;
   int ok = 1;
+  USB_HOLD();
   fl_unlock();
   FL_CTRL2 = 1;                                   /* program */
   for (uint32_t i = 0; i < len && ok; i += 2) {
@@ -638,6 +645,7 @@ int flash2_write(uint32_t addr, const void *data, uint32_t len) {
   }
   FL_CTRL2 = 0;
   FL_CTRL2 = 0x80;
+  USB_FREE();
   for (uint32_t i = 0; ok && i < len; i++) ok = ((const uint8_t *)addr)[i] == d[i];
   return ok;
 }

@@ -867,7 +867,10 @@ int main(void) {
 #endif
   dt_ui_start();
 #ifdef DT_FV2_REVD
-  if (!safe_start) usb_start();             // the console; a safe start leaves the port off
+  if (!safe_start) {                        // the console; a safe start leaves the port, and every interrupt, off
+    usb_start();
+    __asm volatile ("cpsie i");             // interrupts in: the USB port's is the only one enabled (usb.c)
+  }
 #endif
   redraw_request = REDRAW_ALL;
   last_button = (uint16_t)get_buttons();    // a key still held from power-on is not a press

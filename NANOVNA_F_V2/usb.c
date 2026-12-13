@@ -2,11 +2,16 @@
  * DipStick for NanoVNA-F V2 (Rev.D): the USB port as a serial port (CDC ACM), for the console in
  * shell.c. Written from scratch for this board by slagathor34. GPL v3 or later, like DipStick.
  *
- * No interrupt is used. The rest of this firmware runs with interrupts masked and reads its
- * receiver in tight loops, so the bus is served by calling usb_poll() often instead: from the main
- * loop, between the points of a sweep and from every wait. The hardware answers "not ready" (NAK)
- * for us in between, which a host accepts for as long as it takes; only a bus reset and the set-up
- * requests have deadlines, of tens of milliseconds, and a point of a sweep is under two.
+ * The bus is served from the USB interrupt (number 20), the only interrupt this firmware uses. It
+ * has to be: a PC gives a device two milliseconds to take up a new address, and a screen redraw or
+ * a flash erase keeps the main loop away for far longer. (The first version only looked at the bus
+ * from the main loop and from waits, and a Mac gave up on it at exactly that step.) The handler
+ * takes tens of microseconds, and the receiver's samples arrive by DMA into a buffer two
+ * milliseconds deep, so a reading does not notice it.
+ *   - Everything the handler and the main program share is touched by the main program only with
+ *     the interrupt held off (usb_hold / usb_release, which nest).
+ *   - usb_poll() does the same work from the main program. It is still called from the main loop
+ *     and from waits: it costs nothing when the handler has already done it.
  *
  * The Artery AT32F403A's full-speed device is the STM32F103's: the same endpoint registers, the
  * same packet memory at 0x40006000 with one 16-bit word every four bytes. What differs:
@@ -34,6 +39,8 @@
 #define USB_WAIT_MS(n) delay_ms(n)
 #define USB_NOW_MS()   now_ms()
 #define USB_ON_CRYSTAL (cpu_hz == 168000000u)
+#define USB_IRQ_OFF()  do { REG(0xE000E180) = 1u << 20; __asm volatile ("dsb\n isb"); } while (0)   /* NVIC: interrupt 20 off, and no longer on its way */
+#define USB_IRQ_ON()   (REG(0xE000E100) = 1u << 20)
 #endif
 
 #define EPR(n)   (4u * (n))          /* register offsets */
@@ -61,6 +68,8 @@ enum { ST_DISABLED = 0, ST_STALL = 1, ST_NAK = 2, ST_VALID = 3 };
 
 #define ISTR_CTR    0x8000u
 #define ISTR_RESET  0x0400u
+#define CNTR_CTRM    0x8000u         /* interrupt on: a packet went through; */
+#define CNTR_RESETM  0x0400u         /* a bus reset */
 
 /* Packet memory: the table of buffers first (8 bytes an endpoint), then the buffers */
 #define PM_EP0_TX 0x20
@@ -95,7 +104,10 @@ static const uint8_t desc_lang[4] = {4, 3, 0x09, 0x04};
 static const char *const desc_text[3] = {"DipStick", "NanoVNA-F V2", "FV2-DIPSTICK"};
 
 /* ---- state ---- */
-static uint8_t  started, configured, new_addr;
+static volatile uint8_t started, configured;
+static uint8_t  new_addr;
+static uint8_t  irq_live;            /* the interrupt is in use (set once, by usb_start) */
+static uint8_t  hold;                /* how many usb_hold() are open */
 static const uint8_t *ctl_tx;        /* what is left of the answer to a set-up request */
 static uint16_t ctl_left;
 static uint8_t  ctl_zlp;             /* the answer ended on a full packet and was shorter than asked for: an empty one follows */
@@ -106,10 +118,14 @@ static uint8_t  line_coding[7] = {0x00, 0xC2, 0x01, 0x00, 0, 0, 8};   /* 115200 
 #define RXQ 256u
 #define TXQ 2048u
 static uint8_t  rxq[RXQ], txq[TXQ];
-static uint16_t rx_w, rx_r, tx_w, tx_r;
-static uint8_t  rx_held;             /* a packet is waiting in the endpoint: no room for it yet */
-static uint8_t  tx_busy, tx_full;    /* a packet is on its way; it was a full one */
-static uint8_t  tx_stuck;            /* nobody is reading: output is dropped until a packet gets through */
+static volatile uint16_t rx_w, rx_r, tx_w, tx_r;
+static volatile uint8_t rx_held;     /* a packet is waiting in the endpoint: no room for it yet */
+static volatile uint8_t tx_busy, tx_full;   /* a packet is on its way; it was a full one */
+static volatile uint8_t tx_stuck;    /* nobody is reading: output is dropped until a packet gets through */
+
+/* The main program holds the interrupt off while it touches what the handler touches */
+void usb_hold(void) { if (irq_live) USB_IRQ_OFF(); hold++; }
+void usb_release(void) { if (hold && --hold == 0 && irq_live) USB_IRQ_ON(); }
 
 static uint16_t rx_used(void) { return (uint16_t)((rx_w - rx_r) % RXQ); }
 static uint16_t tx_used(void) { return (uint16_t)((tx_w - tx_r) % TXQ); }
@@ -293,8 +309,8 @@ static void tx_kick(void) {
   ep_tx(1, ST_VALID);
 }
 
-void usb_poll(void) {
-  if (!started) return;
+/* The work itself: from the interrupt, or from the main program with the interrupt held off */
+static void serve(void) {
   uint16_t is = USB_RD(ISTR);
   if (is & ISTR_RESET) { USB_WR(ISTR, ~ISTR_RESET); bus_reset(); return; }      /* (a flag clears when written 0) */
   if (is & 0x7F00u & ~ISTR_RESET) USB_WR(ISTR, 0x8000u | ISTR_RESET);   /* suspend, wake-up, frame starts, errors: noted, not used */
@@ -311,6 +327,15 @@ void usb_poll(void) {
   tx_kick();
 }
 
+void usb_irq_handler(void) { if (started) serve(); }   /* interrupt 20 (startup.c) */
+
+void usb_poll(void) {
+  if (!started) return;
+  usb_hold();
+  serve();
+  usb_release();
+}
+
 void usb_start(void) {
   if (!USB_ON_CRYSTAL) return;                    /* no 48 MHz without the crystal */
   USB_CLK_CFG = (USB_CLK_CFG & ~(3u << 22)) | (1u << 27);   /* 168 MHz / 3.5 */
@@ -322,19 +347,27 @@ void usb_start(void) {
   USB_WR(USBCFG, USB_RD(USBCFG) | 2u);            /* pull-up off: to the PC the unit has been unplugged */
   USB_WR(CNTR, 1);                                /* out of power-down, held in reset */
   USB_WAIT_MS(40);
-  USB_WR(CNTR, 0);                                /* running, every interrupt source masked */
+  USB_WR(CNTR, 0);                                /* running */
   USB_WR(ISTR, 0);
   bus_reset();
   started = 1;
+  USB_WR(CNTR, CNTR_CTRM | CNTR_RESETM);          /* interrupt for a packet through and for a bus reset, nothing else */
+  irq_live = 1;
+  USB_IRQ_ON();                                   /* (the caller lets interrupts in: cpsie i) */
   USB_WR(USBCFG, USB_RD(USBCFG) & ~2u);           /* pull-up on: the PC sees a new device and resets the bus */
 }
 
 int usb_connected(void) { return started && configured; }
 
 int usb_read(void) {
-  if (rx_r == rx_w) return -1;
-  int c = rxq[rx_r];
-  rx_r = (uint16_t)((rx_r + 1) % RXQ);
+  int c = -1;
+  usb_hold();
+  if (rx_r != rx_w) {
+    c = rxq[rx_r];
+    rx_r = (uint16_t)((rx_r + 1) % RXQ);
+    if (rx_held) rx_take();                       /* room again for a packet that was waiting */
+  }
+  usb_release();
   return c;
 }
 
@@ -342,16 +375,20 @@ void usb_write(const void *data, unsigned n) {
   const uint8_t *d = (const uint8_t *)data;
   if (!usb_connected()) return;
   for (unsigned i = 0; i < n; i++) {
+    usb_hold();
     if (tx_used() == TXQ - 1) {                   /* full: let it drain, but not for ever */
+      usb_release();
       uint32_t t0 = USB_NOW_MS();
       while (tx_used() == TXQ - 1 && !tx_stuck && usb_connected()) {
         usb_poll();
         if (USB_NOW_MS() - t0 > 100) tx_stuck = 1;
       }
       if (tx_stuck || !usb_connected()) return;   /* no program is reading the port: the rest is dropped */
+      usb_hold();
     }
     txq[tx_w] = d[i];
     tx_w = (uint16_t)((tx_w + 1) % TXQ);
+    usb_release();
   }
   usb_poll();
 }
