@@ -142,6 +142,19 @@ float dt_port_z(void);
 #define RESULTS_ADDR   (FLASH2_BASE + 0x0800u)      // 1 sector: saved results
 #define SLOT_ADDR(i)   (FLASH2_BASE + 0x1000u + (uint32_t)(i) * 0x2000u)   // 4 sectors a calibration
 #define DT_RESULTS_SIZE 0x800
+#ifndef FLASH_PTR                                   // the PC test (tools/sim/fv2_board_test.c) keeps this flash in an array
+#define FLASH_PTR(a)   ((const void *)(a))
+#endif
+// The processor's own instructions, absent from the PC test
+#ifdef DT_HOST_TEST
+#define CPU_IRQS_OFF() host_irqs(0)
+#define CPU_IRQS_ON()  host_irqs(1)
+#define CPU_SYNC()     ((void)0)
+#else
+#define CPU_IRQS_OFF() __asm volatile ("cpsid i")
+#define CPU_IRQS_ON()  __asm volatile ("cpsie i")
+#define CPU_SYNC()     __asm volatile ("dsb\n isb")
+#endif
 
 typedef struct {
   uint32_t magic;
@@ -223,7 +236,7 @@ static int call_store(void) {
   return flash2_write(CALL_ADDR, &r, sizeof r);
 }
 static void call_fetch(void) {
-  const call_rec_t *r = (const call_rec_t *)CALL_ADDR;
+  const call_rec_t *r = (const call_rec_t *)FLASH_PTR(CALL_ADDR);
   dt_call_host[0] = 0;
   if (r->magic != CALL_MAGIC || r->checksum != checksum(r, offsetof(call_rec_t, checksum))) return;
   for (int i = 0; i < CALL_LEN && r->text[i] >= 0x20 && r->text[i] < 0x7F; i++) { dt_call_host[i] = r->text[i]; dt_call_host[i + 1] = 0; }
@@ -247,7 +260,7 @@ static int config_save(void) {
   return ok ? 0 : -1;
 }
 static void config_load(void) {
-  const config_t *c = (const config_t *)CONFIG_ADDR;
+  const config_t *c = (const config_t *)FLASH_PTR(CONFIG_ADDR);
   if (c->magic == FV2_MAGIC && c->checksum == checksum(c, offsetof(config_t, checksum))) config = *c;
 #ifdef DT_FV2_REVD
   DT_CFG_FLAGS_RAW = (uint8_t)((DT_CFG_FLAGS_RAW & ~FV2_FLAG_ROT_ALT) |
@@ -259,7 +272,7 @@ static void config_load(void) {
 
 static const properties_t *get_properties(int id) {
   if (id < 0 || id >= SAVEAREA_MAX) return NULL;
-  const properties_t *p = (const properties_t *)SLOT_ADDR(id);
+  const properties_t *p = (const properties_t *)FLASH_PTR(SLOT_ADDR(id));
   if (p->magic != FV2_MAGIC || p->checksum != checksum(p, offsetof(properties_t, checksum))) return NULL;
   return p;
 }
@@ -281,7 +294,7 @@ static int dt_import_old_cal(void) { return 0; }    // nothing from another firm
 static void dt_results_write(const void *buf) {
   if (flash2_erase(RESULTS_ADDR, FLASH2_SECTOR)) flash2_write(RESULTS_ADDR, buf, DT_RESULTS_SIZE);
 }
-#define DT_SAVED_AREA ((const dt_saved_t *)RESULTS_ADDR)
+#define DT_SAVED_AREA ((const dt_saved_t *)FLASH_PTR(RESULTS_ADDR))
 #define DT_SAVED_WRITE(buf) dt_results_write(buf)
 
 //------------------------------------------------------------------------------
@@ -759,7 +772,7 @@ static void drive_sector(uint32_t sector, uint8_t *buf) { spi_flash_read(sector 
 
 static void stop(const char *a, const char *b) {
 #ifdef DT_FV2_REVD
-  __asm volatile ("cpsid i");   /* nothing interrupts the last screen, and its wait no longer serves the USB port: */
+  CPU_IRQS_OFF();               /* nothing interrupts the last screen, and its wait no longer serves the USB port: */
   usb_halt();                   /* whatever stopped the firmware may have been there */
   backlight_set(100);   /* the message must be readable whatever the dimming was doing */
 #endif
@@ -790,12 +803,12 @@ __attribute__((noreturn)) void fault_show_pc(uint32_t pc, int valid) {
 #endif
 
 int main(void) {
-  __asm volatile ("cpsid i");
+  CPU_IRQS_OFF();
   for (int n = 0; n < 3; n++) { NVIC_ICER(n) = 0xFFFFFFFF; NVIC_ICPR(n) = 0xFFFFFFFF; }
   SYST_CSR = 0;
   SCB_ICSR = (1u << 25) | (1u << 27);       // nothing left pending from the bootloader (SysTick, PendSV)
   SCB_VTOR = 0x08010000;
-  __asm volatile ("dsb\n isb");
+  CPU_SYNC();
   int xtal = hw_clock_init();
   hw_gpio_init();
 #ifdef DT_FV2_REVD
@@ -878,7 +891,7 @@ int main(void) {
 #ifdef DT_FV2_REVD
   if (!safe_start) {                        // the console; a safe start leaves the port, and every interrupt, off
     usb_start();
-    __asm volatile ("cpsie i");             // interrupts in: the USB port's is the only one enabled (usb.c)
+    CPU_IRQS_ON();                          // interrupts in: the USB port's is the only one enabled (usb.c)
   }
 #endif
   redraw_request = REDRAW_ALL;

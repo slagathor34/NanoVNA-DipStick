@@ -1,4 +1,5 @@
 // build: ../../NANOVNA_F_V2/dt_fonts_x15.c -DDT_HOST_TEST -DDT_LAND
+// build: ../../NANOVNA_F_V2/dt_fonts_x15.c -DDT_HOST_TEST -DDT_FV2_REVC
 // PC test of the F V2's own drawing code (NANOVNA_F_V2/hw.c) against a simulated panel.
 //   - Every pixel of a fill, a text and a block of picture data lands where lcd_to_panel() says that
 //     drawing position is on the glass, upright and turned over (Settings > Screen).
@@ -7,6 +8,9 @@
 // Written by slagathor34 with the F V2 brightness, flip and landscape work.
 // All of it runs twice: the panel upright (480 x 800 to draw on) and on its side (800 x 480), as
 // Settings > Screen sets it on Rev.D.
+// Built a second time as Rev.C (the second "build:" line): upright only, and its text goes through
+// the packed two-pixels-a-byte buffer that board needs.
+//   - Rev.D's backlight: which processor registers backlight_set() touches, and in what order.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +45,18 @@ static uint16_t *panel_dat(void) {
 }
 #define LCD_CMD (*panel_cmd())
 #define LCD_DAT (*panel_dat())
+// The processor's own registers: a small table by address, and a note of every one touched, in order
+static struct { uint32_t addr; volatile uint32_t val; } regs[64];
+static uint32_t touched[256];
+static int n_regs, n_touched;
+static volatile uint32_t *reg_at(uint32_t a) {
+  if (n_touched < 256) touched[n_touched++] = a;
+  for (int i = 0; i < n_regs; i++) if (regs[i].addr == a) return &regs[i].val;
+  if (n_regs == 64) { printf("  FAIL more registers used than the test holds\n"); exit(1); }
+  regs[n_regs].addr = a; regs[n_regs].val = 0;
+  return &regs[n_regs++].val;
+}
+#define REG(a) (*reg_at(a))
 #include "../../NANOVNA_F_V2/hw.c"
 
 static int fails;
@@ -128,7 +144,9 @@ static void scene(void) {                 // a bit of everything, including draw
 // One whole run with the panel upright (land 0) or on its side (land 1)
 static void run(int land) {
   static uint16_t upright[PH][PW];
+#ifdef DT_LAND
   lcd_land_set(land);
+#endif
   printf("F V2 drawing code, panel %s\n", land ? "on its side" : "upright");
   outside = overrun = 0;
   memset(glass, 0xAA, sizeof glass);
@@ -167,10 +185,44 @@ static void run(int land) {
   expect("and not turned again is the first picture exactly", memcmp(glass, upright, sizeof glass) == 0 && lcd_flip_get() == 0);
 }
 
+#ifdef DT_FV2_REVD
+// Where a register was first touched since the note was cleared (-1: not at all)
+static int when(uint32_t a) { for (int i = 0; i < n_touched; i++) if (touched[i] == a) return i; return -1; }
+static uint32_t val(uint32_t a) { int n = n_touched; uint32_t v = *reg_at(a); n_touched = n; return v; }
+static void backlight(void) {
+  enum { TMR2 = 0x40000000, CR1 = TMR2, EGR = TMR2 + 0x14, CCMR2 = TMR2 + 0x1C, CCER = TMR2 + 0x20, PSC = TMR2 + 0x28, ARR = TMR2 + 0x2C, CCR3 = TMR2 + 0x3C,
+         PA_CRL = GPIOA, PA_BSRR = GPIOA + 0x10, APB1ENR = 0x4002101C };
+  printf("F V2 Rev.D backlight\n");
+  cpu_hz = 168000000u;
+  n_touched = 0; backlight_set(100);
+  expect("full brightness, never dimmed: not one register is touched (the pin stays as the bootloader left it)", n_touched == 0);
+  n_touched = 0; backlight_set(50);
+  expect("50 %: the timer runs at 20 kHz, half the time on", val(PSC) == 0 && val(ARR) == 168000000u / 20000u - 1 && val(CCR3) == (168000000u / 20000u) / 2);
+  expect("its clock is on, channel 3 drives the pin, and the timer is started", (val(APB1ENR) & 1) && val(CCER) == 1u << 8 && (val(CCMR2) & 0x70) == 0x60 && (val(CR1) & 1));
+  expect("PA2 is handed to the timer only after the timer is set up and running", when(PA_CRL) > when(CCR3) && when(PA_CRL) > when(ARR) && when(PA_CRL) > when(CCER) && ((val(PA_CRL) >> 8) & 0xF) == PM_AF2);
+  n_touched = 0; backlight_set(25);
+  expect("25 % while dimming: only the level changes", n_touched == 1 && touched[0] == CCR3 && val(CCR3) == (168000000u / 20000u) / 4);
+  backlight_set(0);
+  expect("0 % is never dark: 5 %", val(CCR3) == (168000000u / 20000u) * 5 / 100);
+  n_touched = 0; backlight_set(100);
+  expect("back to full: PA2 is driven high as a plain pin, and the timer is stopped", (val(PA_BSRR) & 4) && ((val(PA_CRL) >> 8) & 0xF) == PM_OUT2 && val(CCER) == 0 && val(CR1) == 0);
+  expect("the pin is high before it stops being the timer's", when(PA_BSRR) >= 0 && when(PA_BSRR) < when(PA_CRL));
+  cpu_hz = 64000000u;                              // the fallback clock: the timer's numbers would be wrong
+  n_touched = 0; backlight_set(50);
+  expect("without the crystal a dimming request changes nothing", n_touched == 0);
+  cpu_hz = 168000000u;
+}
+#endif
+
 int main(void) {
   run(0);
+#ifdef DT_LAND
   run(1);
   run(0);   // and upright again after being on its side: nothing of that state is left behind
+#endif
+#ifdef DT_FV2_REVD
+  backlight();
+#endif
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
 }

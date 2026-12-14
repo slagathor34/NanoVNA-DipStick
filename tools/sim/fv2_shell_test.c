@@ -55,7 +55,8 @@ static int lines(const char *s) { int n = 0; for (; *s; s++) if (*s == '\n') n++
 int main(void) {
   printf("F V2 USB console\n");
   expect("a line is echoed, answered and followed by the prompt", !strcmp(run("version\r"), "version\r\n0.17.3\r\nch> "));
-  expect("the version is a number a PC program can compare", atof("0.17.3") > 0);
+  { const char *v = strstr(run("version\r"), "\r\n");    // what the console itself answered, after the echo
+    expect("the version it answers is a number a PC program can compare", v && atof(v + 2) > 0 && atof(v + 2) < 100); }
   expect("LF alone ends a line too, and CR LF is one end, not two", !strcmp(run("version\n"), "version\r\n0.17.3\r\nch> ") && !strcmp(run("version\r\nversion\r\n"), "version\r\n0.17.3\r\nch> "));
   run("");   // (the second "version" of that pair is still to be read)
   expect("an empty line just gives the prompt", !strcmp(run("\r"), "\r\nch> "));

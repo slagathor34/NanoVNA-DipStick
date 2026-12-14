@@ -45,11 +45,13 @@ static void sim_wr(unsigned off, unsigned v) {
 #define USB_APB1ENR    apb1enr
 #define USB_APB1RSTR   apb1rstr
 #define USB_WAIT_MS(n) (sim_ms += (n))
-#define USB_NOW_MS()   (sim_ms++)        // time passes while the firmware waits
+static uint32_t tick(void);             // time passes while the firmware waits, and a PC may act meanwhile (below)
+#define USB_NOW_MS()   tick()
 #define USB_ON_CRYSTAL on_crystal
 static int irq_enabled, irq_offs, irq_bad;   // the interrupt's enable bit; times it was switched off; a switch-on while it should be held
 #define USB_IRQ_OFF()  (irq_enabled = 0, irq_offs++)
-#define USB_IRQ_ON()   (irq_enabled = 1)
+static void irq_fire(void);             // an interrupt that came while held off runs the moment it is let in again
+#define USB_IRQ_ON()   (irq_enabled = 1, irq_fire())
 #include "../../NANOVNA_F_V2/usb.c"
 
 // ---- the PC ----
@@ -64,7 +66,7 @@ static void host_reset(void) {
   reg[0x44 / 4] |= 0x0400; host_addr = 0;
   for (int i = 0; i < 8; i++) reg[i] = 0;         // a bus reset clears the endpoint registers
   reg[0x4C / 4] = 0;
-  for (int i = 0; i < 4; i++) usb_poll();
+  for (int i = 0; i < 4; i++) { if (irq_enabled) usb_irq_handler(); usb_poll(); }   // the interrupt first, as on the unit
 }
 static void host_setup(const uint8_t *s) {
   if (!listening()) return;
@@ -156,6 +158,29 @@ static int drain(uint8_t *out, int max, int *packets, int *last) {
   *packets = 0; *last = -1;
   while ((n = host_in(1, b)) >= 0 && got + n <= max) { memcpy(out + got, b, (size_t)n); got += n; (*packets)++; *last = n; }
   return got;
+}
+
+// A PC that reads while the firmware is in the middle of something: each time the firmware looks at
+// the clock (it does inside its waits) the PC may take one packet. What that raises is an interrupt:
+// it runs at once if the interrupt is enabled, and otherwise waits until the firmware lets it in.
+static int busy_pc, in_tick, irq_pending, irq_late, irq_at_once, cap_n;
+static uint8_t cap[8192];
+static void irq_fire(void) { if (irq_pending && irq_enabled) { irq_pending = 0; usb_irq_handler(); } }
+static uint32_t tick(void) {
+  uint32_t t = sim_ms++;
+  if (busy_pc && !in_tick && t % 90 == 0) {         // a 64-byte packet every 90 ms: slower than the firmware fills its queue, inside its 100 ms patience
+    uint8_t p[64];
+    in_tick = 1; lazy = 1;                           // the packet moves on the wire; nothing in the firmware runs yet
+    int n = host_in(1, p);
+    lazy = 0; in_tick = 0;
+    if (n >= 0) {
+      if (cap_n + n <= (int)sizeof cap) { memcpy(cap + cap_n, p, (size_t)n); cap_n += n; }
+      irq_pending = 1;
+      if (irq_enabled) irq_at_once++; else irq_late++;
+      irq_fire();
+    }
+  }
+  return t;
 }
 
 int main(void) {
@@ -290,9 +315,26 @@ int main(void) {
     expect("when the PC reads again it gets what was queued, in order", n >= (int)TXQ - 1 && n <= (int)TXQ + 64 && !memcmp(b, pat, (size_t)n));   // the queue, and the packet that was already on its way
     usb_write("ok\r\n", 4);
     expect("and new output goes through", drain(b, sizeof b, &pk, &last) == 4 && !memcmp(b, "ok\r\n", 4)); }
-  usb_write(pat, 30); usb_flush();
-  expect("flush returns although the PC has not read yet", 1);
-  drain(b, sizeof b, &pk, &last);
+  { usb_write(pat, 30);
+    uint32_t t0 = sim_ms;
+    usb_flush();
+    expect("flush gives up after its 100 ms when the PC has not read", sim_ms - t0 >= 100 && sim_ms - t0 < 110);
+    expect("and what was written is still there for the PC", drain(b, sizeof b, &pk, &last) == 30 && !memcmp(b, pat, 30)); }
+
+  printf("the PC reads in the middle of one long write\n");
+  { int bad0 = irq_bad, stuck0 = tx_stuck;
+    int tin = tog_in[1];
+    cap_n = 0; irq_late = irq_at_once = 0;
+    usb_write(pat, 2000);                            // the queue all but full, nobody reading yet
+    busy_pc = 1;
+    usb_write(pat + 2000, 4000);                     // more than it holds: the firmware has to wait for the PC inside the call
+    busy_pc = 0;
+    int n = drain(cap + cap_n, (int)sizeof cap - cap_n, &pk, &last);
+    expect("6000 bytes in one call, the PC taking packets meanwhile: all of them, in order", cap_n + n == 6000 && !memcmp(cap, pat, 6000));
+    expect("packets were taken both while the interrupt was let in and while it was held off", irq_at_once > 0 && irq_late > 0);
+    expect("a held-off interrupt ran as soon as it was let in, never inside the held part", irq_pending == 0 && irq_bad == bad0);
+    expect("the write never gave up, and the toggles stayed right", tx_stuck == stuck0 && tog_err == 0);
+    if (tog_in[1] != tin) { usb_write(pat, 1); drain(b, sizeof b, &pk, &last); } }   // leave the toggle as the next part found it before
 
   printf("the PC starts an endpoint again, and takes the configuration away\n");
   usb_write(pat, 10); drain(b, sizeof b, &pk, &last);          // one packet each way: both toggles now at DATA1

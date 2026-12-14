@@ -193,11 +193,27 @@ The result is `NANOVNA_F_V2/build/NanoVNA-FV2_DipStick-<version>.bin`, for Rev.D
 
 The screens and the board's drawing code are tested on a PC (see
 `.github/workflows/ci.yml`): `tools/sim/dt_sim.c` runs every screen, and again in
-the landscape layout with `--land`. The board code has tests of its own:
-`fv2_hw_test.c` runs the drawing code against a simulated panel (upright, on its
-side, turned over), `fv2_usb_test.c` runs the USB port against a simulated
-peripheral with the test playing the PC, and `fv2_shell_test.c` runs every
-console command.
+the landscape layout with `--land`. The board code has tests of its own, each
+against a simulated piece of the board:
+
+- `fv2_hw_test.c`: the drawing code against a simulated panel (upright, on its
+  side, turned over; built a second time as Rev.C), and which registers the
+  backlight setting touches.
+- `fv2_board_test.c`: the main file, `dipstick.c`, compiled whole. Settings and
+  the call sign in a simulated flash (and what V0.17 would read there), a tap
+  coming back as the layout position drawn under it in all four orientations,
+  the calibration applied to a console reading, and start-up itself: a normal
+  start, a safe start, a crystal that does not run, the crash screen.
+- `fv2_rf_test.c`: `rf.c` against a simulated Si5351, two simulated
+  synthesizers and a simulated receiver: the order the synthesizers are started
+  in, the frequencies really written to the chips, and where the switches are
+  for each kind of reading. It checks the numbers sent, not what the chips do
+  with them.
+- `fv2_usb_test.c`: the USB port against a simulated peripheral, the test
+  playing the PC, with the interrupt arriving in the middle of a write.
+- `fv2_shell_test.c`: every console command.
+
+A test file is built once for each `// build:` line at its top.
 
 **Rev.C** has a different processor (64 KB RAM) and screen, so it needs its own
 build: `make -C NANOVNA_F_V2 REVC=1`, giving `NanoVNA-FV2-RevC_DipStick-<version>.bin`.

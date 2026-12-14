@@ -84,16 +84,35 @@ jobs:
           ./dt_sim_fv2_revc | tee sim_fv2_revc.log
           grep -q "ALL PASSED" sim_fv2_revc.log
 
-      - name: Run the NanoVNA-F V2 board code tests (drawing, USB port, console)
+      - name: Run the simulator tests for the NanoVNA-F V3 screens (DT_FV3)
         working-directory: tools/sim
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: |
-          for t in fv2_hw_test fv2_usb_test fv2_shell_test; do
-            gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined -DDT_V2 -DDT_FV2 -DDT_SCALE2=3 $(sed -n 's|^// build: ||p' $t.c | head -1) \
-                -I../.. -I../../vna_modules -I../../NANOVNA_F_V2 -o $t $t.c -lm
-            ./$t | tee $t.log
-            grep -q "ALL PASSED" $t.log
+          gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined -DDT_V2 -DDT_FV2 -DDT_FV3 -DDT_SCALE2=3 -I../.. -I../../vna_modules -I../../NANOVNA_F_V2 -o dt_sim_fv3 dt_sim.c \
+              ../../vna_modules/dt_screens.c ../../vna_modules/dt_gfx.c ../../NANOVNA_F_V2/dt_fonts_x15.c -lm
+          mkdir -p out
+          set -o pipefail
+          ./dt_sim_fv3 | tee sim_fv3.log
+          grep -q "ALL PASSED" sim_fv3.log
+
+      - name: Run the NanoVNA-F V2 board code tests (drawing, backlight, settings and start-up, signal path, USB port, console)
+        working-directory: tools/sim
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          # every fv2_*_test.c, once per "// build:" line it carries (a second line builds it for another board)
+          set -o pipefail
+          for src in fv2_*_test.c; do
+            t=${src%.c}; k=0
+            while IFS= read -r extra; do
+              k=$((k + 1))
+              gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size -fno-sanitize-recover=undefined -DDT_V2 -DDT_FV2 -DDT_SCALE2=3 $extra \
+                  -I../.. -I../../vna_modules -I../../NANOVNA_F_V2 -o $t-$k $src -lm
+              ./$t-$k | tee $t-$k.log
+              grep -q "ALL PASSED" $t-$k.log
+            done < <(sed -n 's|^// build: ||p' $src)
+            [ $k -gt 0 ]
           done
 
       - name: Run the DipStick Lite simulator tests

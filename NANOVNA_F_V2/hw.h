@@ -13,7 +13,9 @@
 #error "The Rev.D build has both layouts: compile it with -DDT_LAND, as the Makefile does"
 #endif
 
+#ifndef REG   /* the PC tests of the board code supply simulated registers instead */
 #define REG(a) (*(volatile uint32_t *)(a))
+#endif
 #define GPIOA 0x40010800
 #define GPIOB 0x40010C00
 #define GPIOC 0x40011000

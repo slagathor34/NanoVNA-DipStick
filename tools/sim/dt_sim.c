@@ -417,6 +417,43 @@ static int list_row_h(void) {    // as build_list() lays a settings-style list o
   dt_build_model();
   return M.n_items * DT_LIST_ROW_H > DT_KEYS_Y - DT_STATUS_H ? (DT_KEYS_Y - DT_STATUS_H) / M.n_items : DT_LIST_ROW_H;
 }
+// Saved Results with the longest band names and the largest result numbers, through the real list
+// builder (dt_build_model, case V_SAVED): every row must read "#<number>  <band>" in full, and no
+// row may run into the next (the row label was once 12 bytes: "#10  ADS-B 1090" is 15).
+static void saved_long_names(void) {
+  printf("Saved Results: long band names and large numbers\n");
+  static const char *const want[] = {"ADS-B 1090", "GMRS/FRS", "LoRa 915", "ADS-B 978", "Airband"};
+  int idx[5], n = 0;
+  size_t longest = 0;
+  for (unsigned w = 0; w < sizeof want / sizeof *want; w++)
+    for (int b = 0; b < DT_BAND_COUNT; b++) if (!strcmp(dt_bands[b].name, want[w])) idx[n++] = b;
+  for (int b = 0; b < DT_BAND_COUNT; b++) if (strlen(dt_bands[b].name) > longest) longest = strlen(dt_bands[b].name);
+  expect("the test knows this build's longest band name", n >= 2 && strlen(dt_bands[idx[0]].name) == longest);
+  int band0 = dt_band;
+  memset(fake_flash, 0xFF, sizeof fake_flash);
+  attached = PART_ANTENNA; dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once(); loop_once();
+  int ok = dt_saved_add() >= 0;
+  if (ok) {                                   // the number only grows: start just short of its five-digit end
+    dt_saved_t *r = (dt_saved_t *)fake_flash;
+    r->seq = 65524; r->check = dt_saved_sum(r);
+  }
+  for (int i = 1; ok && i < DT_SAVED_MAX; i++) { dt_band = idx[i % n == 1 ? 0 : i % n]; ok = dt_saved_add() >= 0; }
+  dt_band = band0;
+  expect("ten results saved, on the longest-named bands", ok && dt_saved_count() == DT_SAVED_MAX);
+  dt_go(V_SAVED, 0); dt_build_model();
+  int bad = 0; size_t widest = 0;
+  for (int i = 0; i < M.n_items && i < DT_SAVED_MAX; i++) {
+    const dt_saved_t *r = &DT_SAVED_AREA[i];
+    char exp[48]; snprintf(exp, sizeof exp, "#%u  %s", (unsigned)r->seq, dt_bands[r->band].name);
+    if (strcmp(M.items[i].label, exp)) { bad++; printf("    row %d reads \"%s\", not \"%s\"\n", i, M.items[i].label, exp); }
+    if (strlen(exp) > widest) widest = strlen(exp);
+  }
+  expect("every row reads its own number and band name, whole", M.n_items == DT_SAVED_MAX && bad == 0);
+  expect("the widest label there can be was among them (5-digit number, longest name)", widest == 8 + longest);
+  dt_render(); expect("and the list draws", !dt_gfx_overflow());
+  memset(fake_flash, 0xFF, sizeof fake_flash);
+  dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); loop_once();
+}
 
 // Every help page: all of its text on the page, no paragraph cut for length
 static void help_pages(void) {
@@ -722,6 +759,33 @@ static void fv2_callsign(void) {
   dt_go(V_SETTINGS, 0); dt_build_model(); expect("only on the main menu", !M.owner);
   dt_owner[0] = 0;
 }
+// Settings > Theme, pressed all the way round: every theme this build has is reached once, named,
+// drawn without overflow, and the setting ends where it began.
+static void fv2_themes(void) {
+  printf("Themes\n");
+  uint8_t t0 = DT_CFG_THEME;
+  const char *seen[DT_THEME_COUNT];
+  int distinct = 1, drew = 1;
+  dt_select_band(5); dt_band = 5; dt_go(V_CHECK, 0); loop_once(); loop_once();
+  for (int k = 0; k < DT_THEME_COUNT; k++) {
+    dt_go(V_SETTINGS, S_THEME); push(); dt_build_model();
+    seen[k] = M.items[S_THEME].value;
+    if (strcmp(seen[k], dt_themes[DT_THEME_IDX].name)) distinct = 0;
+    for (int j = 0; j < k; j++) if (!strcmp(seen[j], seen[k])) distinct = 0;
+    dt_render(); if (dt_gfx_overflow()) drew = 0;
+    dt_go(V_CHECK, 0); dt_build_model(); dt_render(); if (dt_gfx_overflow()) drew = 0;
+    dt_go(V_SAVED, 0); dt_build_model(); dt_render(); if (dt_gfx_overflow()) drew = 0;
+  }
+  expect("each press gives another theme, and Settings names the one in use", distinct);
+  expect("Settings, Antenna Check and Saved Results draw in every theme", drew);
+  expect("once round, the theme is the one it started with", DT_CFG_THEME == t0);
+#ifdef DT_LAND
+  expect("this build has six themes and starts in its own, HUD", DT_THEME_COUNT == 6 && !strcmp(dt_themes[0].name, "HUD") && (t0 & 0x0F) == 0);
+#else
+  expect("this build has the five shared themes, no HUD", DT_THEME_COUNT == 5 && strcmp(dt_themes[0].name, "HUD"));
+#endif
+  dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK);
+}
 static int dt_sim_fv2(void) {
   printf("FV2. NanoVNA-F V2 build\n");
   dt_ui_start(); loop_once();
@@ -970,7 +1034,7 @@ static int dt_sim_fv2(void) {
   strcpy(U.kp, "9000"); keyl("MHz"); dt_build_model();
   expect("too high a frequency: the message does not name the H4", U.view == V_KEYPAD && U.kp_err && !strstr(U.kp_err, "H4"));
   keyl("BACK");
-  snap("fv2_about");
+  dt_go(V_ABOUT, 0); expect_view(V_ABOUT, -1); snap("fv2_about");
   dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
   fv2_callsign();
 #ifdef DT_LAND
@@ -979,6 +1043,8 @@ static int dt_sim_fv2(void) {
 #ifdef DT_LAND
   fv2_through();
 #endif
+  saved_long_names();
+  fv2_themes();
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
@@ -1885,6 +1951,7 @@ int main(int argc, char **argv) {
     }
     attached = PART_ANTENNA;
   }
+  saved_long_names();
   fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
